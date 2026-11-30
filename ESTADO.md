@@ -1121,17 +1121,63 @@ se reinventa una formula aqui, solo se traduce.
   presentación en `secciones.js` (import nuevo de `R` desde `motor.js`, sin cambios al
   motor mismo). Cache del service worker bumpeado a `v31`.
 
+### Estado al 2026-11-29: lote 40, anexados/independientes, historial y auditoria de funciones
+
+Rama de trabajo `claude/correcciones-auditoria-2026-11-29` (desde `master` @ 9cf4b17). Sin
+migraciones ni recalculo de estudios guardados: los cambios son solo de codigo y hacia adelante.
+
+- **Lote 40** (`js/lote40.js`, `js/lote40Vista.js`): 40 inmuebles originales con datos fijos
+  (no se tocan). Ademas, servicios nuevos del tablero (`js/serviciosExtra.js`), en dos modos:
+  *anexado* al lote (continuan la numeracion 41, 42...) o *independiente*. Tarjetas, botones
+  de descarga por tarifa, CSV y ZIP cubren los tres origenes.
+- **Totales separados por origen** (`js/lote40Resumen.js`): originales / anexados /
+  independientes, cada uno con sus propios montos de inversion y ahorro, en el dashboard, en el
+  CSV (bloque "Totales por origen") y en cada ZIP (`totales_por_origen.txt`). Nunca un total que
+  mezcle los 40 con los anexados o independientes.
+- **ZIP del lote**: un ZIP por tarifa, sin compresion (`STORE`, commit 8c8ec62). Los originales
+  van en su carpeta de siempre; anexados e independientes, en subcarpetas `Anexados/` e
+  `Independientes/`.
+- **Cache del PDF/Excel por estudio** (commit 326c38b): se reusa mientras la huella de los datos
+  del estudio no cambie. `VERSION_FORMATO_ANALISIS = 2` (`js/lote40Resumen.js`) invalida todo el
+  cache; los archivos se regeneran desde los datos guardados de cada estudio. **Regla**: subir
+  esa version en CADA cambio que altere el contenido generado (motor, doctrina o formatos).
+- **Historial de consumo** (`js/resultado.js`): se aceptan dos formatos de recibo, tabla mensual
+  "CONSUMO HISTORICO" y tabla "por rango" (el ultimo renglon es el periodo completo anterior).
+  Regla del ultimo renglon: se reemplaza con el consumo del periodo actual SOLO cuando el recibo
+  trae un periodo de cierre valido y ese renglon es ese mismo periodo. Si el recibo tiene
+  historial pero no un periodo de cierre valido, el ultimo renglon se reemplaza siempre.
+- **PDBT en bimestres**: la seccion 2 y la 4 presentan el periodo en bimestres (commit 6b767fe),
+  ademas de las secciones 7 y 10.
+- **Autollenado desde recibo** (`js/formularioRecibo.js`): un cargo que el recibo nuevo no trae
+  queda en 0; nunca hereda el monto del recibo anterior del mismo estudio. Lo que el usuario
+  tecleo a mano en la sesion se respeta.
+- **Identidad del estudio** (`js/app.js`, `js/identidadRecibo.js`): al cambiar de servicio, el
+  nombre del estudio sigue al RPU y titular nuevos. Si el usuario escribe o guarda un nombre que
+  lleva el RPU de otro servicio, se avisa antes. Un estudio bloqueado (definitiva) no se modifica
+  al leer un recibo.
+- **Pruebas**: `npm test` desde la raiz del repo, 9 suites. Se agregaron `js/test_lote40Resumen.mjs`
+  y `js/test_formularioRecibo.mjs`, y casos del historial en `js/test_resultado.mjs`.
+
+**Pendiente**
+- Fixture del recibo de CIS Cholula (PDBT): el recibo nunca se recibio. No hay archivo en
+  `js/fixtures/` y no se inventan datos.
+- Verificar en navegador (fuera de estas pruebas): que el ZIP ya no se quede sin memoria con el
+  lote completo, y que los anexados e independientes se comporten igual que los 40 en uso real.
+- Observado y no corregido: `rate_kw` (demanda/mercado) no se limpia al leer un recibo que no lo
+  detecta; `periodoDias`, `periodoKwh` y `dap` tampoco se limpian (no son cargos). El registro de
+  "tecleado a mano" vive en memoria, asi que se pierde al recargar la pagina.
+
 ## Como probarlo en el navegador
 ```
-cd web
 python -m http.server 8601
 ```
+(desde la raiz del repo)
 Abrir http://localhost:8601 -- el service worker solo se registra bien
 sirviendo por HTTP(S) real (localhost cuenta), no abriendo el archivo
 directo con file://.
 
 ## Como correr las pruebas
 ```
-cd web
 npm test
 ```
+(desde la raiz del repo; no hay carpeta `web/`)

@@ -344,13 +344,11 @@ export function extraerCampos(texto, usoOcr = false) {
   const { cargos, columna } = leerTablaDesglose(norm);
   Object.assign(campos, cargos);
   if ('distribucion' in columna && 'capacidad' in columna) {
-    const tieneDemanda = columna.distribucion === 'demanda' || columna.capacidad === 'demanda';
     campos.rate_kw_detectado = {
       distribucion: columna.distribucion === 'demanda' ? 1.0 : 0.0,
       capacidad: columna.capacidad === 'demanda' ? 1.0 : 0.0,
     };
     campos.rate_kw_via_ocr = usoOcr;
-    void tieneDemanda;
   }
 
   const resumen = leerResumen(norm);

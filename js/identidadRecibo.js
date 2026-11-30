@@ -25,6 +25,34 @@ export function rpuDifiere(rpuActual, rpuNuevo) {
   return !!a && !!n && a !== n;
 }
 
+// Auditoria 2026-11-29, punto 3: el nombre del estudio se cruza contra el lote 40
+// (lote40Vista.js) por los DIGITOS del nombre. Un nombre que lleva el RPU de OTRO servicio
+// puede hacer que el tablero asocie el estudio con la propiedad equivocada. Un RPU es una
+// corrida de 8+ digitos (los RPU de CFE son de 12).
+export function rpusEnNombre(nombre) {
+  return (String(nombre ?? '').match(/\d{8,}/g) || []).map(normalizarRpu);
+}
+
+// RPU que el nombre lleva y que NO son el del servicio actual (vacio si no hay ninguno).
+export function rpusAjenosEnNombre(nombre, rpuActual) {
+  const actual = normalizarRpu(rpuActual);
+  return [...new Set(rpusEnNombre(nombre))].filter((r) => r && r !== actual);
+}
+
+// Nombre del estudio al CAMBIAR de servicio (el usuario ya confirmo el cambio de RPU):
+// - si el nombre era el titular del servicio anterior, pasa a ser el titular del nuevo;
+// - si el nombre lleva el RPU anterior, ese RPU se reemplaza por el nuevo (asi el nombre
+//   sigue identificando la propiedad real, y se conserva cualquier etiqueta escrita a mano);
+// - en cualquier otro caso (ej. "Estudio N", que ya tiene su propia regla al calcular) no
+//   se toca.
+export function nombreAlCambiarServicio({ nombre, rpuAnterior, rpuNuevo, titularAnterior, titularNuevo }) {
+  const nom = String(nombre ?? '');
+  if (titularAnterior && titularNuevo && nom.trim() === String(titularAnterior).trim()) return titularNuevo;
+  const ant = normalizarRpu(rpuAnterior), nue = normalizarRpu(rpuNuevo);
+  if (ant && nue && ant !== nue && nom.includes(ant)) return nom.split(ant).join(nue);
+  return nom;
+}
+
 // Arma el "conjunto sellado" de un recibo a partir de los campos que ya devuelve
 // leerReciboMultiple()/recibo.js (snake_case: no_servicio, periodo_dias, periodo_kwh)
 // -- mismo shape tanto si se sella al leer un recibo nuevo (Parte 1) como si se

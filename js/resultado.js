@@ -131,11 +131,18 @@ export function construirResultado(input) {
   // formularioRecibo.js, asi que comparten siempre el mismo ultimo renglon) contra el
   // mes/anio de CIERRE del periodo facturado actual (`leido.periodo_fin_mes/anio`,
   // leido del mismo recibo). Sin esa informacion (captura 100% manual, sin recibo
-  // leido -- o un recibo viejo leido antes de que estos 2 campos existieran) se
-  // conserva el comportamiento de siempre: reemplazar siempre.
+  // leido -- o un recibo viejo leido antes de que estos 2 campos existieran, o un
+  // recibo con historial pero sin periodo de cierre valido) la regla es REEMPLAZAR
+  // SIEMPRE el ultimo renglon. Corregido 2026-11-29 (auditoria, punto 1): antes, un
+  // recibo con historial pero SIN periodo_fin_mes/anio validos no reemplazaba nunca el
+  // ultimo renglon (la comparacion daba false), contradiciendo esta regla.
   const ultimoHistorialConFecha = (leido && leido.historial && leido.historial.length)
     ? leido.historial[leido.historial.length - 1] : null;
-  const debeReemplazarUltimoDeHistorial = ultimoHistorialConFecha
+  const periodoFinValido = !!leido &&
+    leido.periodo_fin_mes != null && leido.periodo_fin_mes !== '' &&
+    leido.periodo_fin_anio != null && leido.periodo_fin_anio !== '' &&
+    Number.isFinite(Number(leido.periodo_fin_anio));
+  const debeReemplazarUltimoDeHistorial = (ultimoHistorialConFecha && periodoFinValido)
     ? (ultimoHistorialConFecha.mes === leido.periodo_fin_mes &&
        Number(ultimoHistorialConFecha.anio) === Number(leido.periodo_fin_anio))
     : true;

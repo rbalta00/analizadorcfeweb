@@ -62,5 +62,28 @@ console.log('\n=== GDMTO mensual (ya validado, no debe cambiar con el fix) ===')
 assertCerca('annualKwh GDMTO sigue coherente (periodoDias≈DIAS_MES_REF, cambio minimo)',
   rGdmto.annualKwh, consumoMensualEsperadoGdmto * 12, 200);
 
+// ---- Auditoria 2026-11-29, punto 1: regla del ULTIMO renglon del historial ----
+// Un recibo con historial impreso "por rango": el ultimo renglon es el periodo ANTERIOR
+// completo. Se reemplaza con periodoKwh SOLO si el recibo trae un periodo de cierre valido
+// y ese renglon ES el periodo actual. Sin periodo de cierre valido -> SIEMPRE reemplazar.
+const HIST_RANGO = [
+  { mes: 'ENE', anio: 2026, kwh: 1000 },
+  { mes: 'FEB', anio: 2026, kwh: 1100 },
+  { mes: 'MAR', anio: 2026, kwh: 1200 },
+];
+const baseHistorial = { ...inputGdmtoMensual, historialManual: null, periodoDias: 30, periodoKwh: 999 };
+const ultimoKwhMostrado = (r) => r.historial[r.historial.length - 1].kwh;
+
+console.log('\n=== Historial: ultimo renglon vs periodo de cierre (punto 1) ===');
+// (a1) el ultimo renglon (MAR) es DISTINTO del periodo actual (ABR) -> NO se reemplaza
+const rDistinto = construirResultado({ ...baseHistorial, leido: { historial: HIST_RANGO, periodo_fin_mes: 'ABR', periodo_fin_anio: 2026 } });
+assertCerca('(a1) ultimo renglon != periodo actual: NO se reemplaza (queda 1200, no 999)', ultimoKwhMostrado(rDistinto), 1200, 0);
+// (a2) historial leido SIN periodo_fin_mes/anio -> SIEMPRE se reemplaza el ultimo renglon
+const rSinFin = construirResultado({ ...baseHistorial, leido: { historial: HIST_RANGO, periodo_fin_mes: null, periodo_fin_anio: null } });
+assertCerca('(a2) historial sin periodo de cierre valido: SE reemplaza (queda 999)', ultimoKwhMostrado(rSinFin), 999, 0);
+// (a3) periodo de cierre valido y ES el ultimo renglon -> se reemplaza (comportamiento de siempre)
+const rMismo = construirResultado({ ...baseHistorial, leido: { historial: HIST_RANGO, periodo_fin_mes: 'MAR', periodo_fin_anio: 2026 } });
+assertCerca('(a3) ultimo renglon == periodo actual: SE reemplaza (queda 999)', ultimoKwhMostrado(rMismo), 999, 0);
+
 console.log('\n' + (fallos === 0 ? 'TODO OK' : `${fallos} FALLOS`));
 process.exit(fallos === 0 ? 0 : 1);

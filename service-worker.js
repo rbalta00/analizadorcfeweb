@@ -3,7 +3,7 @@
 // en esta maquina -- ver web/ESTADO.md. Los datos (historial de cotizaciones) nunca
 // pasan por aqui, viven en localStorage del navegador, no en este cache.
 
-const CACHE_NOMBRE = "cfe-analizador-v155";
+const CACHE_NOMBRE = "cfe-analizador-v156";
 
 const ARCHIVOS_APP_SHELL = [
   "./",
@@ -22,6 +22,7 @@ const ARCHIVOS_APP_SHELL = [
   "js/vistaPreviaComun.js",
   "js/clienteForm.js",
   "js/lote40Vista.js",
+  "js/lote40Resumen.js",
   "js/tarifas.js",
   "js/formularioRecibo.js",
   "js/formulariosPorTarifa.js",

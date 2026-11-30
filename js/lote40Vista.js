@@ -24,6 +24,10 @@ import { leerRecibo } from './leerRecibo.js';
 import { construirRDesdeProyecto, renderEnContenedor, prepararImagenesParaDocumentos } from './vistaPreviaComun.js';
 import { excelCotizacionComoBlob } from './excel.js';
 import { supabaseSubirArchivo, supabaseEliminarArchivo } from './supabase.js';
+import {
+  subcarpetaOrigenZip, montosPorOrigen, textoTotalesPorOrigen,
+  estadoCotizacionLote40, fechaUltimaEdicionManual, construirCsvLote, fingerprintProyecto,
+} from './lote40Resumen.js';
 
 // Bug real reportado por el usuario, 2026-11-24: "No se pudo leer el recibo
 // automáticamente: Cannot read properties of undefined (reading 'getDocument')" al
@@ -148,6 +152,17 @@ function datosServiciosExtra() {
   return { anexados, independientes };
 }
 
+// Corregido 2026-11-29 (auditoria, punto 2): ZIP, CSV y totales deben cubrir TODO el lote
+// -- los 40 originales MAS los anexados y los independientes -- y los montos deben salir
+// SEPARADOS por origen, nunca mezclados. Cada fila conserva la misma forma {def, cliente,
+// proyecto} (las de extras traen ademas `extraInfo`), asi que tarjeta, botones de grupo y
+// calculo son exactamente los mismos que para los 40.
+function filasCompletasLote() {
+  const originales = datosLote40();
+  const { anexados, independientes } = datosServiciosExtra();
+  return { originales, anexados, independientes, todas: [...originales, ...anexados, ...independientes] };
+}
+
 // Tarifa EFECTIVA de un inmueble, para agrupar -- pedido explicito del usuario,
 // 2026-11-14 ("si le puedes poner la tarifa ya que esta en su recibo"): prioriza la
 // tarifa REAL capturada en una cotizacion ya existente de esta app
@@ -176,29 +191,7 @@ function agruparLote40PorTarifa(filas) {
   return resultado;
 }
 
-function estadoCotizacionLote40(proyecto) {
-  if (!proyecto) return { clave: 'sin-crear', etiqueta: '— Sin crear' };
-  if (proyecto.definitiva) return { clave: 'definitiva', etiqueta: '✅ Definitiva' };
-  if (proyecto.ultimaInversionTotal != null) return { clave: 'calculada', etiqueta: '🧮 Calculada' };
-  if (proyecto.formulario) return { clave: 'sin-calcular', etiqueta: '⚠️ Sin calcular' };
-  return { clave: 'sin-datos', etiqueta: '⚠️ Sin datos' };
-}
-
-// Pedido explicito del usuario, 2026-11-23, en 3 vueltas el mismo dia: (1) "ponles una
-// palomita a los analisis que ya se hallan editado y guardado", (2) "ponle la palomita
-// solo si SI fue editada y guardada" (una primera version revisaba si textosEditados/
-// textosOcultos tenian contenido, pero eso da falso positivo en la mayoria del lote --
-// un proyecto creado DESDE UN MACHOTE hereda ese texto completo sin que el usuario haya
-// tocado nada en ESE proyecto en particular), y (3) "mejor para saber ponle... la ultima
-// hora y el dia de edicion ultimo" -- en vez de solo si/no, mostrar la fecha/hora real
-// para que el usuario pueda compararla contra lo que el recuerda haber editado.
-// `proyecto.ultimaEdicionManualEn` (clientes.js) es un ISO timestamp que SOLO se pone
-// dentro de onEditarTexto/onOcultarTexto (app.js) -- nunca al heredar un machote.
-function fechaUltimaEdicionManual(proyecto) {
-  return proyecto?.ultimaEdicionManualEn || null;
-}
-
-function renderTotales(filas) {
+function renderTotales(filas, anexados = [], independientes = []) {
   const cont = document.getElementById('lote40Totales');
   cont.innerHTML = '';
   const conProyecto = filas.filter((f) => f.proyecto);
@@ -216,6 +209,15 @@ function renderTotales(filas) {
     const m = document.createElement('div');
     m.className = 'metrica';
     m.innerHTML = `<div class="valor">${valor}</div><div class="etiqueta">${etiqueta}</div>`;
+    cont.append(m);
+  }
+  // Montos SEPARADOS por origen (corregido 2026-11-29, punto 2): una tarjeta por origen,
+  // nunca un total que sume originales con anexados/independientes.
+  for (const { origen, servicios, calculados, inversion, ahorro } of montosPorOrigen(filas, anexados, independientes)) {
+    const m = document.createElement('div');
+    m.className = 'metrica';
+    m.innerHTML = `<div class="valor">${M(inversion)}</div>` +
+      `<div class="etiqueta">${origen} · inversión de ${calculados} de ${servicios} calculado(s) · ahorro anual ${M(ahorro)}</div>`;
     cont.append(m);
   }
 }
@@ -620,31 +622,12 @@ function renderTabla(filas, filasAnexadas = []) {
   }
 }
 
-function csvEscape(v) {
-  const s = String(v ?? '');
-  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-}
-
 function exportarCsv() {
-  const grupos = agruparLote40PorTarifa(datosLote40());
-  const lineas = [['#', 'Inmueble', 'Tarifa', 'RPU', 'RPU alterno', 'Recibo localizado', 'Verificación localizada', 'Pendiente de documentación',
-    'Cliente en esta app', 'Cotización en esta app', 'Estado de la cotización', 'Inversión', 'Ahorro anual', 'Actualizado', 'Última edición manual', 'Definitiva'].join(',')];
-  for (const { tarifa, filas } of grupos) {
-    for (const { def, cliente, proyecto } of filas) {
-      const estado = estadoCotizacionLote40(proyecto);
-      const fechaEdicion = fechaUltimaEdicionManual(proyecto);
-      lineas.push([
-        def.id, csvEscape(def.inmueble), csvEscape(tarifa || ''), def.rpu, csvEscape(def.rpuAlt || ''),
-        def.reciboLocalizado ? 'Sí' : 'No', def.verificacionLocalizada ? 'Sí' : 'No', csvEscape(def.pendientes || ''),
-        csvEscape(cliente?.nombre || ''), csvEscape(proyecto?.nombre || ''), csvEscape(estado.etiqueta),
-        proyecto?.ultimaInversionTotal ?? '', proyecto?.ultimoAhorroAnual ?? '',
-        proyecto ? csvEscape(new Date(proyecto.actualizadoEn).toLocaleDateString('es-MX')) : '',
-        fechaEdicion ? csvEscape(new Date(fechaEdicion).toLocaleString('es-MX')) : '',
-        proyecto?.definitiva ? 'Sí' : 'No',
-      ].join(','));
-    }
-  }
-  const blob = new Blob(['﻿' + lineas.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  // Corregido 2026-11-29 (punto 2): el CSV cubre TODO el lote, con origen por renglon y
+  // totales separados por origen (construirCsvLote, en lote40Resumen.js).
+  const { originales, anexados, independientes, todas } = filasCompletasLote();
+  const texto = construirCsvLote(agruparLote40PorTarifa(todas), { originales, anexados, independientes });
+  const blob = new Blob(['﻿' + texto], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -773,24 +756,6 @@ async function agregarAdjuntosAlZip(zip, carpetaBase, subcarpeta, archivos) {
 // Solo se regenera (y se reemplaza el archivo guardado) el inmueble que de verdad
 // cambio.
 //
-// "Nada cambio" se decide con una huella del CONTENIDO real del proyecto (motor.js
-// es una funcion pura de esos datos) -- NUNCA con `proyecto.actualizadoEn`: esa
-// fecha se actualiza en CUALQUIER guardado (incluido el que hace este mismo cache
-// para persistir su propia huella), así que usarla como huella se invalidaria sola
-// en el instante de guardarse. Se excluyen a propósito `actualizadoEn`/`creadoEn`
-// (bookkeeping, no afecta el PDF) y `analisisGenerado` (el cache no puede incluirse
-// a si mismo). `VERSION_FORMATO_ANALISIS` es una valvula de escape manual -- si algún
-// día cambia de verdad cómo se genera el PDF/Excel (no el contenido del proyecto) y
-// hace falta invalidar TODOS los cache de golpe, basta subir este número.
-const VERSION_FORMATO_ANALISIS = 1;
-
-function fingerprintProyecto(proyecto) {
-  const { actualizadoEn, creadoEn, analisisGenerado, ...resto } = proyecto;
-  const texto = VERSION_FORMATO_ANALISIS + '|' + JSON.stringify(resto);
-  let h = 0;
-  for (let i = 0; i < texto.length; i++) h = (h * 31 + texto.charCodeAt(i)) | 0;
-  return h.toString(36);
-}
 
 // Sube el PDF/Excel recien generado a Supabase Storage, actualiza
 // proyecto.analisisGenerado con la huella actual, y borra (mejor esfuerzo, sin
@@ -846,12 +811,14 @@ async function descargarTodoEnZip() {
     alert('No se pudo cargar la librería para armar el ZIP (JSZip) -- revisa tu conexión y recarga la página.');
     return;
   }
-  const grupos = agruparLote40PorTarifa(datosLote40())
+  // Corregido 2026-11-29 (punto 2): el ZIP cubre TODO el lote -- 40 originales, anexados
+  // e independientes --, no solo los 40 fijos.
+  const grupos = agruparLote40PorTarifa(filasCompletasLote().todas)
     .map((g) => ({ tarifa: g.tarifa, filas: g.filas.filter((f) => f.proyecto?.formulario) }))
     .filter((g) => g.filas.length);
   const total = grupos.reduce((s, g) => s + g.filas.length, 0);
   if (!total) {
-    alert('Ningún inmueble del lote tiene todavía una cotización con datos capturados -- nada que meter al ZIP.');
+    alert('Ningún servicio del lote tiene todavía una cotización con datos capturados -- nada que meter al ZIP.');
     return;
   }
   // Pre-chequeo: solo la huella (puro JSON del proyecto, no construye `r` ni
@@ -879,7 +846,9 @@ async function descargarTodoEnZip() {
     let reusadosGrupo = 0;
     for (const f of filas) {
       i++;
-      const carpeta = `${carpetaTarifa}/${nombreArchivoSeguro(`${f.def.rpu} ${f.def.inmueble}`)}`;
+      // Los 40 originales van en su carpeta de siempre; los anexados/independientes en una
+      // subcarpeta propia de su origen, para que nunca se confundan dentro del ZIP.
+      const carpeta = `${carpetaTarifa}/${subcarpetaOrigenZip(f)}${nombreArchivoSeguro(`${f.def.rpu} ${f.def.inmueble}`)}`;
       const base = nombreArchivoSeguro(`${f.def.rpu} ${f.def.inmueble}`);
       const huella = fingerprintProyecto(f.proyecto);
       const cache = f.proyecto.analisisGenerado;
@@ -934,6 +903,9 @@ async function descargarTodoEnZip() {
       }
     }
     if (!okGrupo) continue; // nada que descargar en este grupo (todos fallaron)
+    // Totales de ESTE ZIP separados por origen (corregido 2026-11-29, punto 2): un archivo
+    // de texto en la raiz del ZIP, sin mezclar los 40 originales con anexados/independientes.
+    zip.file(`${carpetaTarifa}/totales_por_origen.txt`, textoTotalesPorOrigen(filas, etiquetaTarifa), OPCIONES_ZIP_SIN_COMPRIMIR);
     if (estado) {
       estado.hidden = false;
       estado.textContent = `📦 Armando el ZIP de ${etiquetaTarifa}… 0%`;
@@ -1130,7 +1102,7 @@ formServExtra.addEventListener('submit', async (ev) => {
 function render() {
   const filas = datosLote40();
   const { anexados, independientes } = datosServiciosExtra();
-  renderTotales(filas);
+  renderTotales(filas, anexados, independientes);
   renderDesgloseLote(anexados);
   renderTabla(filas, anexados);
   renderIndependientes(independientes);

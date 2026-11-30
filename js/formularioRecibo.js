@@ -73,6 +73,59 @@ function aplicarGridHistorial(prefijo, n, valores) {
 let tarifaTocadaPorUsuario = false;
 export function resetearTarifaTocadaPorUsuario() { tarifaTocadaPorUsuario = false; }
 
+// Auditoria 2026-11-29, punto 5: al leer un recibo NUEVO, un cargo que ese recibo no trae
+// debe quedar en 0 -- nunca heredar el monto del recibo anterior del mismo estudio (antes
+// `if (c[k] != null)` dejaba el valor viejo intacto). Lo que el USUARIO tecleo a mano en
+// esta misma sesion para este estudio se respeta: se rastrea con eventos de usuario real
+// (event.isTrusted) y se resetea al cargar el estudio (aplicarFormularioRecibo), igual que
+// tarifaTocadaPorUsuario. Limitacion honesta: un valor que vino de un recibo guardado en una
+// sesion ANTERIOR no esta rastreado como "tecleado", asi que si el recibo nuevo no lo trae,
+// se limpia (es el comportamiento que pide el punto 5).
+const CARGOS_RASTREADOS = new Set([
+  'c_suministro', 'c_distribucion', 'c_transmision', 'c_cenace', 'c_energia', 'c_capacidad', 'c_scnmem',
+  'c_energia_base', 'c_energia_intermedia', 'c_energia_punta',
+  'btMonto', 'traeBt', 'bonusMonto', 'traeBonus', 'recargoFpMonto', 'traeRecargoFp',
+]);
+const cargosTecleadosAMano = new Set();
+if (typeof document !== 'undefined') {
+  for (const tipo of ['input', 'change']) {
+    document.addEventListener(tipo, (e) => {
+      if (e.isTrusted && e.target && CARGOS_RASTREADOS.has(e.target.id)) cargosTecleadosAMano.add(e.target.id);
+    });
+  }
+}
+
+// Decide que poner en un campo de cargo al leer un recibo. Funcion PURA (probada en
+// test_formularioRecibo.mjs): `valorRecibo` es lo que detecto el recibo (null = no viene).
+// - si el recibo lo trae -> 'poner' ese valor;
+// - si no lo trae y el usuario lo tecleo a mano en esta sesion -> 'conservar';
+// - si no lo trae y no es tecleado a mano -> 'limpiar' (queda en 0, nunca el valor viejo).
+export function valorCargoAlLeerRecibo({ valorRecibo, tecleadoAMano }) {
+  if (valorRecibo != null) return { accion: 'poner', valor: valorRecibo };
+  if (tecleadoAMano) return { accion: 'conservar' };
+  return { accion: 'limpiar', valor: 0 };
+}
+
+function aplicarCargoDesdeRecibo(id, valorRecibo) {
+  const d = valorCargoAlLeerRecibo({ valorRecibo, tecleadoAMano: cargosTecleadosAMano.has(id) });
+  if (d.accion !== 'conservar') $(id).value = d.valor;
+}
+
+// Mismo criterio para los cargos con casilla (BT, bonificacion, recargo FP): si el recibo no
+// los trae, la casilla se apaga y el monto queda en 0 -- salvo que el usuario los haya
+// tecleado/marcado a mano en esta sesion.
+function aplicarCasillaCargoDesdeRecibo(idCasilla, idMonto, valorRecibo, valorMostrado) {
+  const d = valorCargoAlLeerRecibo({
+    valorRecibo: valorRecibo ? valorRecibo : null,
+    tecleadoAMano: cargosTecleadosAMano.has(idCasilla) || cargosTecleadosAMano.has(idMonto),
+  });
+  if (d.accion === 'poner') {
+    $(idCasilla).checked = true; $(idMonto).disabled = false; $(idMonto).value = valorMostrado;
+  } else if (d.accion === 'limpiar') {
+    $(idCasilla).checked = false; $(idMonto).disabled = true; $(idMonto).value = 0;
+  }
+}
+
 // Conecta los listeners de tarifa (muestra/oculta el bloque domestico vs. no domestico)
 // y de los checkboxes de cargos extra (2% BT / bonificacion FP). onCambioTarifa(dom) es
 // opcional, para que quien use este modulo reaccione al cambio (ej. mostrar/ocultar
@@ -127,6 +180,8 @@ export function leerFormularioRecibo() {
 
 export function aplicarFormularioRecibo(f) {
   resetearTarifaTocadaPorUsuario();
+  cargosTecleadosAMano.clear(); // punto 5: al cargar el estudio, "tecleado a mano" empieza de cero
+
   $('tarifa').value = f?.tarifa || 'GDMTO';
   $('tarifa').dispatchEvent(new Event('change'));
   $('periodoDias').value = f?.periodoDias ?? 30;
@@ -180,17 +235,21 @@ export function llenarFormularioDesdeReciboCampos(c) {
     if (c.periodo_dias != null) $('periodoDias').value = c.periodo_dias;
     if (c.periodo_kwh != null) $('periodoKwh').value = c.periodo_kwh;
     if (c.dap != null) $('dap').value = c.dap;
+    // Punto 5 (auditoria 2026-11-29): un cargo que este recibo NO trae queda en 0 -- nunca
+    // hereda el monto del recibo anterior (ver valorCargoAlLeerRecibo arriba).
     for (const k of ['suministro', 'distribucion', 'transmision', 'cenace', 'energia', 'capacidad', 'scnmem']) {
-      if (c[k] != null) $('c_' + k).value = c[k];
+      aplicarCargoDesdeRecibo('c_' + k, c[k]);
     }
     // GDMTH: si el recibo trae Energia partida en Base/Intermedia/Punta, se detecta
     // aparte (ver recibo.js) y hay que llenar esos 3 campos, no el "Energia" unico.
     if (c.energia_base != null || c.energia_intermedia != null || c.energia_punta != null) {
       $('grupoEnergiaUnica').hidden = true;
       $('grupoEnergiaGDMTH').hidden = false;
-      if (c.energia_base != null) $('c_energia_base').value = c.energia_base;
-      if (c.energia_intermedia != null) $('c_energia_intermedia').value = c.energia_intermedia;
-      if (c.energia_punta != null) $('c_energia_punta').value = c.energia_punta;
+      // Una de las 3 partidas que este recibo no trae tambien se limpia (antes quedaba con el
+      // monto del recibo anterior).
+      aplicarCargoDesdeRecibo('c_energia_base', c.energia_base);
+      aplicarCargoDesdeRecibo('c_energia_intermedia', c.energia_intermedia);
+      aplicarCargoDesdeRecibo('c_energia_punta', c.energia_punta);
     } else {
       // Este recibo NO viene partido en Base/Intermedia/Punta (no es GDMTH) -- limpia
       // cualquier monto viejo de un recibo GDMTH anterior en estos 3 campos ocultos.
@@ -214,12 +273,9 @@ export function llenarFormularioDesdeReciboCampos(c) {
     // con este recibo. A diferencia de los campos numericos de arriba, estos 3 nunca
     // tienen marca naranja ("campo-no-detectado") que bloquee el calculo -- sin un
     // "else" explicito que los apague, no hay ninguna red de seguridad que lo atrape.
-    if (c.bt_monto) { $('traeBt').checked = true; $('btMonto').disabled = false; $('btMonto').value = c.bt_monto; }
-    else { $('traeBt').checked = false; $('btMonto').disabled = true; $('btMonto').value = 0; }
-    if (c.bonus_monto) { $('traeBonus').checked = true; $('bonusMonto').disabled = false; $('bonusMonto').value = Math.abs(c.bonus_monto); }
-    else { $('traeBonus').checked = false; $('bonusMonto').disabled = true; $('bonusMonto').value = 0; }
-    if (c.recargo_fp_monto) { $('traeRecargoFp').checked = true; $('recargoFpMonto').disabled = false; $('recargoFpMonto').value = Math.abs(c.recargo_fp_monto); }
-    else { $('traeRecargoFp').checked = false; $('recargoFpMonto').disabled = true; $('recargoFpMonto').value = 0; }
+    aplicarCasillaCargoDesdeRecibo('traeBt', 'btMonto', c.bt_monto, c.bt_monto);
+    aplicarCasillaCargoDesdeRecibo('traeBonus', 'bonusMonto', c.bonus_monto, Math.abs(c.bonus_monto));
+    aplicarCasillaCargoDesdeRecibo('traeRecargoFp', 'recargoFpMonto', c.recargo_fp_monto, Math.abs(c.recargo_fp_monto));
   } else {
     if (c.periodo_dias != null) $('d_periodoDias').value = c.periodo_dias;
     if (c.periodo_kwh != null) $('d_periodoKwh').value = c.periodo_kwh;

@@ -28,6 +28,7 @@ import { M, PCT, fechaEstudioEs, fechaBaseVigenciaDeProyecto } from './util.js';
 import { detectarTextosTarifaCruzada, sanearTextosTarifaCruzada, sanearTextosDoctrinaDesactualizada } from './tarifaDoctrina.js';
 import {
   normalizarRpu, rpuDifiere, construirSelloDesdeCampos, diferenciasIdentidadRecibo, diferenciasSinConfirmar,
+  rpusAjenosEnNombre, nombreAlCambiarServicio,
 } from './identidadRecibo.js';
 import {
   TARIFAS_SOPORTADAS, esDomestica, conectarEventosFormularioRecibo,
@@ -2196,7 +2197,13 @@ $('archivoReciboNuevoProyecto').addEventListener('change', async (e) => {
       // Ya se habia creado el proyecto con una foto anterior -- esta foto nueva se suma,
       // no se crea un proyecto aparte. Actualiza el mismo proyecto ya abierto.
       ultimoLeido = campos;
-      llenarFormularioDesdeRecibo(campos);
+      // Punto 4 (auditoria 2026-11-29): si el estudio esta bloqueado, o el usuario cancela el
+      // conflicto de RPU, NO se aplica ni se adjunta nada (antes seguia corriendo de todos modos).
+      if (!llenarFormularioDesdeRecibo(campos)) {
+        estadoEl.className = 'nota';
+        estadoEl.textContent = 'No se aplicó esta foto -- el estudio se quedó exactamente como estaba.';
+        return;
+      }
       mostrarEstadoLecturaRecibo(campos);
       intentarAutoCalcular(campos);
     }
@@ -3308,14 +3315,21 @@ $('archivoRecibo').addEventListener('change', async (e) => {
 // proyecto YA abierto (el boton de subir foto, "Volver a leer este recibo", y el caso
 // camposIniciales de un proyecto recien creado -- este ultimo nunca tiene RPU previo,
 // asi que cae solo al caso 1, sin preguntar nada). Se omite por completo en una
-// cotizacion bloqueada (mismo criterio que sanearTextosTarifaCruzada en
-// calcularYRenderizar): no tiene sentido alterar en memoria un documento que se dejo
-// congelado a proposito. Regresa false cuando el usuario CANCELA el conflicto de RPU
+// cotizacion bloqueada: un estudio BLOQUEADO no se toca en absoluto -- ni campos, ni RPU,
+// ni archivos. Regresa false de inmediato (los llamadores muestran "no se aplicó"). Antes
+// de la auditoria 2026-11-29 (punto 4) esta funcion SI pisaba los campos en memoria de un
+// estudio bloqueado, contradiciendo este comentario. Regresa false cuando el usuario CANCELA el conflicto de RPU
 // (el llamador debe entonces saltarse mostrarEstadoLecturaRecibo/intentarAutoCalcular/
 // agregarArchivosReciboAProyecto -- sin este valor de regreso, esos 3 pasos seguian
 // corriendo de todos modos y el archivo quedaba adjunto aunque el usuario hubiera
 // elegido "no tocar nada", contradiciendo el punto 3.b del encargo).
 function llenarFormularioDesdeRecibo(c) {
+  // Punto 4 (auditoria 2026-11-29): estudio bloqueado = intocable al leer un recibo.
+  if (proyectoActual && proyectoActual.bloqueada) return false;
+  // Se capturan ANTES de cualquier cambio: el nombre del estudio al cambiar de servicio
+  // (punto 3, abajo) necesita el RPU y el titular del servicio que se estaba viendo.
+  const rpuAnteriorForm = $('noServicio').value;
+  const titularAnteriorForm = $('titular').value;
   if (proyectoActual && !proyectoActual.bloqueada) {
     const rpuActual = $('noServicio').value;
     const rpuNuevo = c.no_servicio;
@@ -3343,6 +3357,19 @@ function llenarFormularioDesdeRecibo(c) {
   if (c.titular) $('titular').value = c.titular;
   if (c.domicilio) $('domicilio').value = c.domicilio;
   if (c.no_servicio) $('noServicio').value = c.no_servicio;
+  // Punto 3 (auditoria 2026-11-29): al cambiar de servicio (ya confirmado arriba), el nombre
+  // del estudio sigue al servicio nuevo -- antes conservaba el RPU del anterior y el tablero
+  // del lote 40 podia asociar el estudio con la propiedad equivocada (matching por digitos).
+  if (proyectoActual && !proyectoActual.bloqueada && rpuDifiere(rpuAnteriorForm, c.no_servicio)) {
+    const nombreNuevo = nombreAlCambiarServicio({
+      nombre: proyectoActual.nombre, rpuAnterior: rpuAnteriorForm, rpuNuevo: c.no_servicio,
+      titularAnterior: titularAnteriorForm, titularNuevo: c.titular,
+    });
+    if (nombreNuevo !== proyectoActual.nombre) {
+      proyectoActual.nombre = nombreNuevo;
+      sincronizarInputsNombreProyecto();
+    }
+  }
   llenarFormularioDesdeReciboCampos(c);
   if (proyectoActual && !proyectoActual.bloqueada) {
     proyectoActual.reciboSello = construirSelloDesdeCampos(c);
@@ -5282,6 +5309,16 @@ function renombrarProyectoActual(nuevoNombreCrudo) {
   if (!proyectoActual) return;
   const nuevo = nuevoNombreCrudo.trim();
   if (!nuevo || nuevo === proyectoActual.nombre) { sincronizarInputsNombreProyecto(); return; }
+  // Punto 3 (auditoria 2026-11-29): si el nombre escrito a mano lleva el RPU de OTRO servicio,
+  // avisar ANTES de guardarlo (el tablero del lote 40 cruza por los digitos del nombre).
+  const ajenos = rpusAjenosEnNombre(nuevo, $('noServicio').value);
+  if (ajenos.length && !confirm(
+    `El nombre "${nuevo}" lleva el RPU ${ajenos.join(', ')}, que no es el de este estudio ` +
+    `(${$('noServicio').value || 'sin RPU capturado'}). El tablero del lote 40 puede asociar este estudio con ` +
+    `la propiedad equivocada.\n\n¿Guardar el nombre de todos modos?`)) {
+    sincronizarInputsNombreProyecto();
+    return;
+  }
   proyectoActual.nombre = nuevo;
   sincronizarInputsNombreProyecto();
   revisarDuplicadoProyecto(nuevo, proyectoActual.id);
@@ -5320,6 +5357,14 @@ $('proyectoNombreBarraInput').addEventListener('blur', () => renombrarProyectoAc
 // cual a clonarProyectoCongelado().
 async function guardarCotizacionConCliente({ definitiva, proposito } = {}) {
   if (!ultimoResultado) { alert('Calcula primero.'); return false; }
+  // Punto 3 (auditoria 2026-11-29): aviso antes de guardar si el nombre lleva el RPU de otro servicio.
+  if (proyectoActual && !proyectoActual.bloqueada) {
+    const ajenos = rpusAjenosEnNombre(proyectoActual.nombre, $('noServicio').value);
+    if (ajenos.length && !confirm(
+      `El nombre del estudio ("${proyectoActual.nombre}") lleva el RPU ${ajenos.join(', ')}, que no es el de este ` +
+      `estudio (${$('noServicio').value || 'sin RPU capturado'}). El tablero del lote 40 puede asociarlo con la ` +
+      'propiedad equivocada.\n\n¿Guardar de todos modos?')) return false;
+  }
   if ($('selectClienteGuardar').value === '__nuevo__') {
     alert('Primero crea el cliente nuevo con el botón "Crear cliente" (o cancélalo) antes de guardar.');
     return false;
