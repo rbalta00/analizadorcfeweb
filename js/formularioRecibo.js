@@ -81,34 +81,65 @@ export function resetearTarifaTocadaPorUsuario() { tarifaTocadaPorUsuario = fals
 // tarifaTocadaPorUsuario. Limitacion honesta: un valor que vino de un recibo guardado en una
 // sesion ANTERIOR no esta rastreado como "tecleado", asi que si el recibo nuevo no lo trae,
 // se limpia (es el comportamiento que pide el punto 5).
-const CARGOS_RASTREADOS = new Set([
+// Campos del formulario que llenarFormularioDesdeReciboCampos() escribe desde un recibo, en
+// AMBAS ramas (comercial y domestica), mas las casillas de demanda (radios) y la cuadricula de
+// historial. Todos siguen el mismo criterio: lo que el recibo nuevo no trae no se hereda del
+// anterior, y lo que el usuario tecleo a mano en esta sesion se respeta.
+const CAMPOS_RASTREADOS_FIJOS = new Set([
   'c_suministro', 'c_distribucion', 'c_transmision', 'c_cenace', 'c_energia', 'c_capacidad', 'c_scnmem',
   'c_energia_base', 'c_energia_intermedia', 'c_energia_punta',
   'btMonto', 'traeBt', 'bonusMonto', 'traeBonus', 'recargoFpMonto', 'traeRecargoFp',
+  'periodoDias', 'periodoKwh', 'dap', 'd_periodoDias', 'd_periodoKwh', 'd_dap',
+  'rkDist', 'rkCap', // nombres de los radios de demanda (no tienen id)
 ]);
+// Cuadricula de historial: hist_nd_1..12 y hist_d_1..6.
+function esCampoRastreado(clave) {
+  return CAMPOS_RASTREADOS_FIJOS.has(clave) || /^hist_(nd|d)_\d+$/.test(clave);
+}
 const cargosTecleadosAMano = new Set();
 if (typeof document !== 'undefined') {
   for (const tipo of ['input', 'change']) {
     document.addEventListener(tipo, (e) => {
-      if (e.isTrusted && e.target && CARGOS_RASTREADOS.has(e.target.id)) cargosTecleadosAMano.add(e.target.id);
+      if (!e.isTrusted || !e.target) return;
+      const clave = e.target.id || e.target.name;
+      if (clave && esCampoRastreado(clave)) cargosTecleadosAMano.add(clave);
     });
   }
 }
 
-// Decide que poner en un campo de cargo al leer un recibo. Funcion PURA (probada en
+// Decide que poner en un campo al leer un recibo. Funcion PURA (probada en
 // test_formularioRecibo.mjs): `valorRecibo` es lo que detecto el recibo (null = no viene).
 // - si el recibo lo trae -> 'poner' ese valor;
 // - si no lo trae y el usuario lo tecleo a mano en esta sesion -> 'conservar';
-// - si no lo trae y no es tecleado a mano -> 'limpiar' (queda en 0, nunca el valor viejo).
-export function valorCargoAlLeerRecibo({ valorRecibo, tecleadoAMano }) {
+// - si no lo trae y no es tecleado a mano -> 'limpiar' con `valorNeutral` (por defecto 0;
+//   quien lo use puede dar otro, p. ej. 30 dias para periodoDias, o '' para la cuadricula).
+export function valorCargoAlLeerRecibo({ valorRecibo, tecleadoAMano, valorNeutral = 0 }) {
   if (valorRecibo != null) return { accion: 'poner', valor: valorRecibo };
   if (tecleadoAMano) return { accion: 'conservar' };
-  return { accion: 'limpiar', valor: 0 };
+  return { accion: 'limpiar', valor: valorNeutral };
 }
 
-function aplicarCargoDesdeRecibo(id, valorRecibo) {
-  const d = valorCargoAlLeerRecibo({ valorRecibo, tecleadoAMano: cargosTecleadosAMano.has(id) });
+function aplicarCargoDesdeRecibo(id, valorRecibo, valorNeutral = 0) {
+  const d = valorCargoAlLeerRecibo({ valorRecibo, tecleadoAMano: cargosTecleadosAMano.has(id), valorNeutral });
   if (d.accion !== 'conservar') $(id).value = d.valor;
+}
+
+// Casillas de demanda (rkDist / rkCap): el recibo dice "demanda" o "mercado"; si no detecta
+// la tarifa de demanda, ninguna casilla queda marcada (en blanco), nunca la del recibo anterior.
+function aplicarRateKwDesdeRecibo(rk) {
+  const valores = {
+    rkDist: rk ? (rk.distribucion > 0 ? 'demanda' : 'mercado') : null,
+    rkCap: rk ? (rk.capacidad > 0 ? 'demanda' : 'mercado') : null,
+  };
+  for (const nombre of ['rkDist', 'rkCap']) {
+    const d = valorCargoAlLeerRecibo({ valorRecibo: valores[nombre], tecleadoAMano: cargosTecleadosAMano.has(nombre) });
+    if (d.accion === 'poner') {
+      const el = document.querySelector(`input[name="${nombre}"][value="${valores[nombre]}"]`);
+      if (el) el.checked = true;
+    } else if (d.accion === 'limpiar') {
+      for (const el of document.querySelectorAll(`input[name="${nombre}"]`)) el.checked = false;
+    }
+  }
 }
 
 // Mismo criterio para los cargos con casilla (BT, bonificacion, recargo FP): si el recibo no
@@ -232,9 +263,11 @@ export function llenarFormularioDesdeReciboCampos(c) {
   }
   const dom = esDomestica($('tarifa').value);
   if (!dom) {
-    if (c.periodo_dias != null) $('periodoDias').value = c.periodo_dias;
-    if (c.periodo_kwh != null) $('periodoKwh').value = c.periodo_kwh;
-    if (c.dap != null) $('dap').value = c.dap;
+    // Auditoria 2026-11-29 (seguimiento): periodo y dap tampoco se heredan del recibo anterior.
+    // periodoDias vuelve al valor neutral del formulario (30); periodoKwh y dap, a 0.
+    aplicarCargoDesdeRecibo('periodoDias', c.periodo_dias, 30);
+    aplicarCargoDesdeRecibo('periodoKwh', c.periodo_kwh);
+    aplicarCargoDesdeRecibo('dap', c.dap);
     // Punto 5 (auditoria 2026-11-29): un cargo que este recibo NO trae queda en 0 -- nunca
     // hereda el monto del recibo anterior (ver valorCargoAlLeerRecibo arriba).
     for (const k of ['suministro', 'distribucion', 'transmision', 'cenace', 'energia', 'capacidad', 'scnmem']) {
@@ -260,12 +293,7 @@ export function llenarFormularioDesdeReciboCampos(c) {
       // cliente distinto) reaparecia como si fuera real.
       $('c_energia_base').value = 0; $('c_energia_intermedia').value = 0; $('c_energia_punta').value = 0;
     }
-    if (c.rate_kw_detectado) {
-      const rkDistEl = document.querySelector(`input[name="rkDist"][value="${c.rate_kw_detectado.distribucion > 0 ? 'demanda' : 'mercado'}"]`);
-      if (rkDistEl) rkDistEl.checked = true;
-      const rkCapEl = document.querySelector(`input[name="rkCap"][value="${c.rate_kw_detectado.capacidad > 0 ? 'demanda' : 'mercado'}"]`);
-      if (rkCapEl) rkCapEl.checked = true;
-    }
+    aplicarRateKwDesdeRecibo(c.rate_kw_detectado || null);
     // Bug real encontrado en auditoria 2026-11-18: estos 3 solo se ENCENDIAN cuando el
     // recibo nuevo SI trae el cargo -- si el recibo nuevo NO lo trae (null), el checkbox
     // y el monto se quedaban tal cual estaban (ej. "trae bonificacion" de un recibo
@@ -277,9 +305,9 @@ export function llenarFormularioDesdeReciboCampos(c) {
     aplicarCasillaCargoDesdeRecibo('traeBonus', 'bonusMonto', c.bonus_monto, Math.abs(c.bonus_monto));
     aplicarCasillaCargoDesdeRecibo('traeRecargoFp', 'recargoFpMonto', c.recargo_fp_monto, Math.abs(c.recargo_fp_monto));
   } else {
-    if (c.periodo_dias != null) $('d_periodoDias').value = c.periodo_dias;
-    if (c.periodo_kwh != null) $('d_periodoKwh').value = c.periodo_kwh;
-    if (c.dap != null) $('d_dap').value = c.dap;
+    aplicarCargoDesdeRecibo('d_periodoDias', c.periodo_dias, 60);
+    aplicarCargoDesdeRecibo('d_periodoKwh', c.periodo_kwh);
+    aplicarCargoDesdeRecibo('d_dap', c.dap);
   }
   // Si el recibo trae impresa la grafica/tabla de historial, precarga los campos de
   // historial para que se vea y se pueda corregir a mano -- no solo quede guardado
@@ -292,8 +320,15 @@ export function llenarFormularioDesdeReciboCampos(c) {
   // domesticas), eso descartaba en silencio los periodos MAS RECIENTES (los del final del
   // arreglo), justo los mas importantes, en vez de los mas viejos. Se usa slice(-n) para
   // quedarse siempre con los N periodos MAS RECIENTES cuando hay mas de los que caben.
-  if (c.historial && c.historial.length) {
+  // Auditoria 2026-11-29 (seguimiento): la cuadricula se trata casilla por casilla. Si el recibo
+  // nuevo no trae historial (o trae menos periodos), las casillas que sobran quedan en blanco,
+  // nunca con el historial del recibo anterior -- salvo las que el usuario tecleo a mano.
+  {
     const n = dom ? 6 : 12;
-    aplicarGridHistorial(dom ? 'hist_d_' : 'hist_nd_', n, c.historial.slice(-n).map(h => h.kwh));
+    const prefijo = dom ? 'hist_d_' : 'hist_nd_';
+    const valores = (c.historial && c.historial.length) ? c.historial.slice(-n).map(h => h.kwh) : [];
+    for (let i = 1; i <= n; i++) {
+      aplicarCargoDesdeRecibo(prefijo + i, valores[i - 1] ?? null, '');
+    }
   }
 }

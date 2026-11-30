@@ -1163,9 +1163,11 @@ migraciones ni recalculo de estudios guardados: los cambios son solo de codigo y
   `js/fixtures/` y no se inventan datos.
 - Verificar en navegador (fuera de estas pruebas): que el ZIP ya no se quede sin memoria con el
   lote completo, y que los anexados e independientes se comporten igual que los 40 en uso real.
-- Observado y no corregido: `rate_kw` (demanda/mercado) no se limpia al leer un recibo que no lo
-  detecta; `periodoDias`, `periodoKwh` y `dap` tampoco se limpian (no son cargos). El registro de
-  "tecleado a mano" vive en memoria, asi que se pierde al recargar la pagina.
+- Autollenado completo desde recibo: todo lo que el recibo llena (cargos, periodo, dap, demanda y
+  cuadricula de historial, en ambas ramas comercial y domestica) se limpia si el recibo nuevo no lo
+  trae, salvo lo que el usuario tecleo a mano en la sesion. `periodoDias` vuelve a 30 (comercial) o
+  60 (domestica); `periodoKwh`, `dap`, historial y demanda quedan en blanco/cero. El registro de
+  "tecleado a mano" vive en memoria: se pierde al recargar la pagina.
 
 ## Como probarlo en el navegador
 ```
