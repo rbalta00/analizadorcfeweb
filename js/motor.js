@@ -155,11 +155,24 @@ function diasPorMes(anioCalendario) {
   return Array.from({ length: 12 }, (_, m) => new Date(anioCalendario, m + 1, 0).getDate());
 }
 
+// `opciones.diasMesEquivalente` (usado por resultado.js, "auditoria ID 22", 2026-12): si se
+// pasa, TODOS los meses se facturan con esa misma duracion equivalente (los cargos fijos
+// -- Suministro + Distribucion + Capacidad -- y el DAP salen del recibo y NO cambian de un
+// mes a otro; solo el consumo se reparte por los dias reales de cada mes). Sin esto (legacy,
+// usado por las pruebas del motor), invoice() prorrateaba el cargo fijo por los dias reales
+// del mes y febrero quedaba POR DEBAJO del piso de pago declarado para el periodo
+// ($6,690.97 contra $7,168.89 en el ID 22). Ademas, con esta opcion cada mes "con paneles"
+// se acota explicitamente al piso (ninguna fila baja de lo que el propio estudio declara
+// como minimo posible) y ambas columnas se calculan SIN el cargo/bonificacion por factor
+// de potencia (mismo tratamiento que el calculo del piso: depende de la energia reactiva,
+// que no se puede prometer reducir ni se cuenta como ahorro).
 export function flujoMensualAnual(invoiceFn, consumoDiarioKwh, generacionMensualKwhPorKwp, kwp,
                                    anio = 1, reservaPct = 0.01, degradacion = 0.005, nombresMeses = null,
-                                   anioCalendario = new Date().getFullYear()) {
+                                   anioCalendario = new Date().getFullYear(), opciones = {}) {
   nombresMeses = nombresMeses || NOMBRES_MESES;
   const diasDelAnio = diasPorMes(anioCalendario);
+  const { diasMesEquivalente = null } = opciones;
+  const piso = diasMesEquivalente ? invoiceFn(diasMesEquivalente, 0, true).total : null;
   const rows = [];
   for (let i = 0; i < generacionMensualKwhPorKwp.length; i++) {
     const eM = generacionMensualKwhPorKwp[i];
@@ -169,12 +182,20 @@ export function flujoMensualAnual(invoiceFn, consumoDiarioKwh, generacionMensual
     const disponible = produccion * (1 - reservaPct);
     const aplicada = Math.min(load, disponible);
     const neta = Math.max(load - aplicada, 0);
-    const sin = invoiceFn(dias, load);
-    const con = invoiceFn(dias, neta, true);
+    let sin, con;
+    if (diasMesEquivalente) {
+      sin = invoiceFn(diasMesEquivalente, load, true);
+      con = invoiceFn(diasMesEquivalente, neta, true);
+    } else {
+      sin = invoiceFn(dias, load);
+      con = invoiceFn(dias, neta, true);
+    }
+    const pagoCon = piso != null ? Math.max(con.total, piso) : con.total;
     rows.push({
       mes: nombresMeses[i], dias, consumoExtrapoladoKwh: load, generacionKwh: R(produccion),
       energiaAplicadaKwh: R(aplicada), energiaNetaKwh: R(neta),
-      pagoSinSolarMxn: sin.total, pagoConSolarEstimadoMxn: con.total, ahorroEstimadoMxn: R(sin.total - con.total),
+      pagoSinSolarMxn: sin.total, pagoConSolarEstimadoMxn: pagoCon, ahorroEstimadoMxn: R(sin.total - pagoCon),
+      pisoMesMxn: piso,
     });
   }
   return rows;
@@ -276,7 +297,15 @@ export function escalaCostosParaTarifa(tarifa) {
   return ['GDMTO', 'GDMTH', 'GDBT'].includes(tarifa) ? 'comercial' : 'residencial';
 }
 
-export const DIAS_MES_REF = 30.5;
+// Auditoria ID 22 (2026-12): el mes de referencia pasa de 30.5 dias (366 dias/año, de ahi la
+// generacion de 366 dias) a 365/12 dias (365 dias/año reales). Una sola base de dias para el
+// consumo, la generacion y la tabla mensual.
+export const DIAS_ANIO_REF = 365;
+export const DIAS_MES_REF = DIAS_ANIO_REF / 12;
+// Tolerancia de redondeo al dimensionar: si la cobertura calculada excede el entero inferior
+// en menos de este %, no se agrega un panel extra (0.5 % = diferencia que no cambia ninguna
+// cifra del estudio de forma material). Se documenta en la metodologia del estudio.
+export const TOLERANCIA_DIMENSIONADO = 0.005;
 const HORAS_UTILES_REF = 4.5;
 
 // Promedia varios periodos reales de historial (kWh por periodo, el mismo numero que
@@ -308,6 +337,14 @@ export function normalizarConsumoMensual(periodoKwh, periodoDias, diasMes = DIAS
   return periodoKwh / periodoDias * diasMes;
 }
 
+// Cuantos meses cubre un periodo de facturacion (1 = mensual, 2 = bimestral). Se redondea a
+// entero: un periodo de 28-45 dias es "un mes", uno de 46-75 es "dos". Asi el consumo mensual
+// de referencia es el PROMEDIO de los periodos del historial dividido entre los meses que
+// cubre cada uno -- sin factores de dias que hagan diferir la cifra del historial.
+export function mesesPorPeriodo(periodoDias) {
+  return periodoDias > 0 ? Math.max(1, Math.round(periodoDias / DIAS_MES_REF)) : 1;
+}
+
 export function dimensionarHorasSol(consumoMensualKwh, moduloWp, cobertura = 1.0,
                                      horasUtiles = HORAS_UTILES_REF, diasMes = DIAS_MES_REF) {
   const genPanel = generacionMensualPanel(moduloWp, horasUtiles, diasMes);
@@ -316,10 +353,12 @@ export function dimensionarHorasSol(consumoMensualKwh, moduloWp, cobertura = 1.0
   // TODO el presupuesto y el flujo a 25 años (hallazgo de la auditoria de 2026-11-01,
   // mismo patron que el freno ya agregado a periodoDias/periodoKwh).
   if (!(genPanel > 0)) throw new Error('moduloWp y horasUtiles deben ser > 0');
-  const n = Math.ceil(consumoMensualKwh * cobertura / genPanel);
+  const necesarios = consumoMensualKwh * cobertura / genPanel;
+  const n = Math.max(1, Math.ceil(necesarios * (1 - TOLERANCIA_DIMENSIONADO)));
   const kwp = R(n * moduloWp / 1000);
-  const genMensual = R(n * genPanel);
-  const genAnual = R(genMensual * 12);
+  // Generacion anual directa con 365 dias (kWp x horas-sol x 365), mensual = anual / 12.
+  const genAnual = R(n * moduloWp / 1000 * horasUtiles * DIAS_ANIO_REF);
+  const genMensual = R(genAnual / 12);
   return { n, kwp, genMensual, genAnual };
 }
 
@@ -330,18 +369,33 @@ export function dimensionarHorasSol(consumoMensualKwh, moduloWp, cobertura = 1.0
 export function distribuirMarkup(materiales, direct, sale) {
   if (!materiales.length || !direct) return;
   const factor = sale / direct;
+  // Auditoria ID 22 (2026-12): cada renglon debe cuadrar al centavo con lo que se MUESTRA:
+  // cantidad x precio unitario (a 2 decimales) = importe. Antes el precio unitario se
+  // guardaba con 4 decimales ocultos y el importe salia de otra cuenta (58 x $2,477.69 =
+  // $143,706.02, no $143,706.18). Ahora el unitario se redondea a centavos, el importe es
+  // R(cantidad x unitario) y la diferencia total contra la venta (centavos) se absorbe en
+  // el ultimo renglon "lote" (cantidad 1, donde unitario = importe, sin precio oculto).
   let acumulado = 0.0;
-  materiales.forEach((m, i) => {
-    let nuevoImporte;
-    if (i < materiales.length - 1) {
-      nuevoImporte = R(m.importeMxn * factor);
+  materiales.forEach((m) => {
+    const objetivo = R(m.importeMxn * factor);
+    if (m.cantidad && m.cantidad !== 1) {
+      m.unitarioMxn = R(objetivo / m.cantidad);
+      m.importeMxn = R(m.cantidad * m.unitarioMxn);
     } else {
-      nuevoImporte = R(sale - acumulado);
+      m.unitarioMxn = objetivo;
+      m.importeMxn = objetivo;
     }
-    acumulado += nuevoImporte;
-    m.unitarioMxn = m.cantidad ? Math.round((nuevoImporte / m.cantidad) * 10000) / 10000 : nuevoImporte;
-    m.importeMxn = nuevoImporte;
+    acumulado += m.importeMxn;
   });
+  const residuo = R(sale - acumulado);
+  if (Math.abs(residuo) > 1e-9) {
+    let idx = -1;
+    materiales.forEach((m, i) => { if (!m.cantidad || m.cantidad === 1) idx = i; });
+    if (idx < 0) idx = materiales.length - 1;
+    const m = materiales[idx];
+    m.importeMxn = R(m.importeMxn + residuo);
+    m.unitarioMxn = (!m.cantidad || m.cantidad === 1) ? m.importeMxn : R(m.importeMxn / m.cantidad);
+  }
 }
 
 export function presupuestar(n, kwp, moduloWp, p) {
@@ -406,9 +460,12 @@ export function recalcularDesdeMateriales(materiales, ahorroAnual, escalamientoT
   const costoInv = costoInversor(materiales);
   const flujo25 = flujo25Anios(investment, ahorroAnual, 0.10, 25, (escalamientoTarifaPct || 0) / 100,
                                 0.01, 0.03, 0.005, costoInv);
-  const payback = ahorroAnual > 0 ? investment / ahorroAnual : null;
+  // Payback con ahorro NETO (bruto - mantenimiento), igual que resultado.js (auditoria ID 22).
+  const ahorroNetoAnual = ahorroAnual - om1;
+  const payback = ahorroNetoAnual > 0 ? investment / ahorroNetoAnual : null;
+  const paybackBruto = ahorroAnual > 0 ? investment / ahorroAnual : null;
   const out = {
-    ventaSinIva, iva: ivaMonto, investment, om1,
+    ventaSinIva, iva: ivaMonto, investment, om1, ahorroNetoAnual, paybackBruto,
     van: flujo25.van, tir: flujo25.tir, recuperacionAcumulada: flujo25.recuperacionAcumulada,
     flujo25Rows: flujo25.flujo, payback,
   };
@@ -419,7 +476,7 @@ export function recalcularDesdeMateriales(materiales, ahorroAnual, escalamientoT
     // resultado.js, hallazgo 4: el mantenimiento real no depende del beneficio fiscal.
     const flujo25Isr = flujo25Anios(inversionNetaIsr, ahorroAnual, 0.10, 25, (escalamientoTarifaPct || 0) / 100,
                                      0.01, 0.03, 0.005, costoInv, 13, investment);
-    const paybackNetoIsr = ahorroAnual > 0 ? inversionNetaIsr / ahorroAnual : null;
+    const paybackNetoIsr = ahorroNetoAnual > 0 ? inversionNetaIsr / ahorroNetoAnual : null;
     Object.assign(out, {
       ahorroFiscalIsr, inversionNetaIsr, vanNetoIsr: flujo25Isr.van, tirNetoIsr: flujo25Isr.tir, paybackNetoIsr,
     });

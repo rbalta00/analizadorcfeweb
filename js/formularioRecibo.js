@@ -201,6 +201,11 @@ export function leerFormularioRecibo() {
     traeBt: $('traeBt').checked, btMonto: $('btMonto').value,
     traeBonus: $('traeBonus').checked, bonusMonto: $('bonusMonto').value,
     traeRecargoFp: $('traeRecargoFp').checked, recargoFpMonto: $('recargoFpMonto').value,
+    // Datos informativos del recibo (se muestran en el estudio; no alimentan ningun calculo).
+    reciboDatos: {
+      periodoTexto: $('rcPeriodoTexto').value, demandaContratadaKw: $('rcDemandaContratada').value,
+      demandaMedidaKw: $('rcDemandaMedida').value, kvarh: $('rcKvarh').value, factorPotenciaPct: $('rcFactorPotencia').value,
+    },
     dBasicoKwh: $('d_basicoKwh').value, dBasicoRate: $('d_basicoRate').value,
     dInterKwh: $('d_interKwh').value, dInterRate: $('d_interRate').value,
     dExcedRate: $('d_excedRate').value, dDap: $('d_dap').value, dCargoFijo: $('d_cargoFijo').value,
@@ -235,6 +240,9 @@ export function aplicarFormularioRecibo(f) {
   $('traeBt').checked = !!f?.traeBt; $('btMonto').disabled = !f?.traeBt; $('btMonto').value = f?.btMonto ?? 0;
   $('traeBonus').checked = !!f?.traeBonus; $('bonusMonto').disabled = !f?.traeBonus; $('bonusMonto').value = f?.bonusMonto ?? 0;
   $('traeRecargoFp').checked = !!f?.traeRecargoFp; $('recargoFpMonto').disabled = !f?.traeRecargoFp; $('recargoFpMonto').value = f?.recargoFpMonto ?? 0;
+  const rd = f?.reciboDatos || {};
+  $('rcPeriodoTexto').value = rd.periodoTexto ?? ''; $('rcDemandaContratada').value = rd.demandaContratadaKw ?? '';
+  $('rcDemandaMedida').value = rd.demandaMedidaKw ?? ''; $('rcKvarh').value = rd.kvarh ?? ''; $('rcFactorPotencia').value = rd.factorPotenciaPct ?? '';
   $('d_basicoKwh').value = f?.dBasicoKwh ?? 150; $('d_basicoRate').value = f?.dBasicoRate ?? 1.140;
   $('d_interKwh').value = f?.dInterKwh ?? 130; $('d_interRate').value = f?.dInterRate ?? 1.385;
   $('d_excedRate').value = f?.dExcedRate ?? 4.054; $('d_dap').value = f?.dDap ?? 0;
@@ -268,6 +276,10 @@ export function llenarFormularioDesdeReciboCampos(c) {
     aplicarCargoDesdeRecibo('periodoDias', c.periodo_dias, 30);
     aplicarCargoDesdeRecibo('periodoKwh', c.periodo_kwh);
     aplicarCargoDesdeRecibo('dap', c.dap);
+    // Datos informativos (fechas, demanda, kVArh, FP): lo que este recibo no trae queda vacio, nunca hereda.
+    $('rcPeriodoTexto').value = c.periodo_label ?? ''; $('rcDemandaContratada').value = c.demanda_contratada_kw ?? '';
+    $('rcDemandaMedida').value = c.demanda_medida_kw ?? ''; $('rcKvarh').value = c.kvarh ?? '';
+    $('rcFactorPotencia').value = c.factor_potencia_pct ?? '';
     // Punto 5 (auditoria 2026-11-29): un cargo que este recibo NO trae queda en 0 -- nunca
     // hereda el monto del recibo anterior (ver valorCargoAlLeerRecibo arriba).
     for (const k of ['suministro', 'distribucion', 'transmision', 'cenace', 'energia', 'capacidad', 'scnmem']) {

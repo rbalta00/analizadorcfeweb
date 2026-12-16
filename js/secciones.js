@@ -3,7 +3,7 @@
 // aqui en HTML navegable en vez de PDF estatico. Cada seccion pertenece a un bloque de
 // bloques.js (para el boton de apagado) y recibe el mismo objeto `r` que arma
 // construirResultado() en app.js.
-import { M, PCT, listaConceptos, agruparPresupuesto, FACTOR_CO2_KG_KWH, CO2_KG_POR_ARBOL_ANIO, EXPLICACION_TARIFA, cadenciaPeriodo, diferenciaRedondeada } from './util.js';
+import { M, PCT, listaConceptos, agruparPresupuesto, FACTOR_CO2_KG_KWH, CO2_KG_POR_ARBOL_ANIO, EXPLICACION_TARIFA, cadenciaPeriodo, filasCriteriosModelo, corregirErratas, diferenciaRedondeada } from './util.js';
 import { barraHorizontal, barraAgrupada, gauge, curvaFlujo } from './charts.js';
 import { bloqueDeSeccion, seccionesDelBloque } from './bloques.js';
 import { COMERCIAL } from './comercial.js';
@@ -349,7 +349,7 @@ function campoEditableConId(tag, cls, textoDefecto, id) {
   const tienePlantillaTarifa = Object.prototype.hasOwnProperty.call(_plantillaTarifaActual, id)
     && !textoTieneCifraOConclusionSinToken(_plantillaTarifaActual[id]);
   const base = tienePlantillaTarifa ? _plantillaTarifaActual[id] : textoDefecto;
-  const textoCrudo = tieneProyecto ? _overridesActuales[id] : base;
+  const textoCrudo = tieneProyecto ? corregirErratas(_overridesActuales[id]) : base;
   // Mientras NO se esta editando, se muestra con los tokens {{...}} ya resueltos
   // (si trae alguno); al dar clic para editar, se muestra el texto crudo (con los
   // tokens sin resolver) para poder editarlos como texto normal -- si se mostrara ya
@@ -468,7 +468,7 @@ function textoChico(textoDefecto, idOverride) {
   if (_bloqueadaActual) span.title = 'Esta estudio está congelada -- no se puede editar.';
   span.spellcheck = false;
   span.dataset.textoId = id;
-  span.textContent = tieneProyecto ? _overridesActuales[id] : base;
+  span.textContent = tieneProyecto ? corregirErratas(_overridesActuales[id]) : base;
   span.addEventListener('paste', (ev) => {
     ev.preventDefault();
     const texto = (ev.clipboardData || window.clipboardData).getData('text/plain');
@@ -544,7 +544,7 @@ function celdaEditable(id, textoDefecto) {
   span.contentEditable = _bloqueadaActual ? 'false' : 'true';
   span.spellcheck = false;
   span.dataset.textoId = id;
-  span.textContent = tieneProyecto ? _overridesActuales[id] : base;
+  span.textContent = tieneProyecto ? corregirErratas(_overridesActuales[id]) : base;
   span.title = _bloqueadaActual
     ? 'Esta estudio está congelada -- no se puede editar.'
     : tieneProyecto
@@ -767,6 +767,11 @@ const ESTADOS = {
   supuesto: ['Supuesto', 'Adoptado como criterio para poder calcular.'],
   pendiente: ['Pendiente', 'Información o validación todavía faltante.'],
 };
+// ¿Hay un documento/lectura del recibo que respalde los datos? (leido por OCR/texto nativo, o el PDF
+// original adjunto). Sin eso, los datos son capturados a mano: "Declarado", nunca "Comprobado".
+function tieneRespaldoRecibo(r, leido) {
+  return !!(leido || (r.archivosRecibo && r.archivosRecibo.length));
+}
 function badgeEstado(tipo) {
   const [texto, titulo] = ESTADOS[tipo] || ESTADOS.supuesto;
   const b = el('span', `badge-estado badge-${tipo}`, texto);
@@ -844,6 +849,11 @@ export function seccionesActivasEnOrden(r) {
 // inventado: "correspondiente" ocupa el mismo lugar gramatical que un numero
 // ("sección correspondiente"/"secciones correspondientes") sin afirmar nada falso ni
 // imprimir nunca la frase original.
+// ¿La seccion citada SI forma parte de este documento? (activa y con datos) -- para no remitir
+// a una seccion que el lector no tiene.
+function seccionActivaEnDoc(numero, r) {
+  return seccionesActivasEnOrden(r).includes(numero);
+}
 function refSeccion(numero, r) {
   const pos = seccionesActivasEnOrden(r).indexOf(numero) + 1;
   return pos > 0 ? String(pos) : 'correspondiente';
@@ -1079,12 +1089,16 @@ function s01(r, _leido, onToggle) {
   }
   for (const n of nodosComparativo) art.append(n);
   art.append(subtitulo(1, 'que-se-propone', 'Qué se propone'));
-  art.append(p(`Instalar un sistema conectado a red de ${r.n} paneles de ${r.moduloWp} W. Su producción regional ` +
-    `de referencia es de ${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh/año. Se plantea ` +
+  art.append(p(`Instalar un sistema conectado a red de ${r.n} paneles de ${r.moduloWp} W. Su producción anual ` +
+    `estimada (horas-sol de ${r.horasUtiles} h/día, criterio del usuario) es de ${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh/año. Se plantea ` +
     'medición neta, sujeta a contratación y autorización.'));
   art.append(subtitulo(1, 'cuanto-cuesta', 'Cuánto cuesta y en cuánto se paga solo'));
+  // Auditoria ID 22 (2026-12): el payback principal ya es con ahorro NETO de mantenimiento
+  // (ahorro bruto - 1 % anual de la inversion). La recuperacion del flujo a 25 años es otra
+  // cuenta (incluye escalamiento anual de tarifa y reposicion del inversor) -- se dice asi.
   const flujoTxt = r.recuperacionAcumulada
-    ? ` (o ${r.recuperacionAcumulada.toFixed(1)} años si se cuenta el mantenimiento y el cambio de inversor)` : '';
+    ? ` (ya descontando el mantenimiento anual; con el escalamiento de tarifa del ${r.escalamientoTarifaPct || 0}% anual y el cambio de inversor proyectado en el flujo a 25 años, la recuperación acumulada sería de ${r.recuperacionAcumulada.toFixed(1)} años)`
+    : ' (ya descontando el mantenimiento anual)';
   const cad = cadenciaPeriodo(r.periodoDias, r.esBimestral);
   // Bug real reportado por el usuario, 2026-11-24: en un lote con la misma tarifa (ej.
   // PDBT), un servicio mostraba "bimestral" y otro, creado desde el mismo machote/
@@ -1101,8 +1115,8 @@ function s01(r, _leido, onToggle) {
     `esa inversión se recupera en aproximadamente ${r.payback ? r.payback.toFixed(1) + ' años' : 'un tiempo no calculable con el ahorro estimado actual'}${flujoTxt}. ` +
     `Después de ese tiempo, el ahorro de ${cad.frase} es ganancia, no recuperación de lo invertido.`));
   art.append(parrafoCalculado('p', null, `En el año de referencia se estima pasar de pagar ${M(r.annualbefore)} a ${M(r.annualafter)} al año. ` +
-    `El promedio ${cad.adjetivo} sería ${M(r.annualafter / cad.periodosPorAnio)} en vez de ${M(r.annualbefore / cad.periodosPorAnio)} -- ` +
-    `facturado ${cad.frase}, no cada mes, para este recibo. Son promedios de un modelo, no pagos fijos.`));
+    `El promedio ${cad.adjetivo} sería ${M(r.annualafter / cad.periodosPorAnio)} en vez de ${M(r.annualbefore / cad.periodosPorAnio)} ` +
+    `(un pago ${cad.frase}, según la facturación de este recibo). Son promedios de un modelo, no pagos fijos.`));
   // Id FIJO (mismo motivo que s5-historial-intro/s2-aviso-nombre) -- los 2 parrafos de
   // arriba dejaron de consumir siguienteTextoId() al pasar a parrafoCalculado() en
   // esta misma sesion, asi que este aviso (antes el 3er/4to parrafo editable de la
@@ -1118,7 +1132,7 @@ function s01(r, _leido, onToggle) {
 // ---------- 02: recibo ----------
 function s02(r, leido, onToggle) {
   const art = crearSeccion(2, 'Su recibo: datos comprobados', '¿Qué dice el recibo real, tal como se leyó?', r, onToggle);
-  art.append(badgeEstado(leido ? 'comprobado' : 'declarado'));
+  art.append(badgeEstado(tieneRespaldoRecibo(r, leido) ? 'comprobado' : 'declarado'));
   art.append(p(`Titular: ${r.titular}. Domicilio: ${(r.domicilio || 'por confirmar').replace(/\.$/, '')}.`));
   art.append(p(`Tarifa ${r.tarifa}: ${EXPLICACION_TARIFA[r.tarifa] || 'tarifa de CFE; consultar al emisor el detalle de su clasificación.'}`));
   if (r.tituloRecibo && r.tituloRecibo.trim().toUpperCase() !== r.titular.trim().toUpperCase()) {
@@ -1149,7 +1163,17 @@ function s02(r, leido, onToggle) {
       ? `${(ultimosDos[0].kwh + ultimosDos[1].kwh).toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`
       : 'por confirmar -- falta historial de al menos 2 períodos']);
   }
-  if (r.demandaContratadaKw) filasRecibo.push(['Demanda contratada', `${r.demandaContratadaKw.toFixed(0)} kW`]);
+  // Datos del recibo (auditoria ID 22, punto 9): fechas del periodo, demanda contratada y
+  // medida, kVArh y factor de potencia. Lo que no se capturo se dice asi, nunca se inventa.
+  const rd = r.reciboDatos || {};
+  const noCapt = 'no capturado';
+  filasRecibo.splice(1, 0, ['Fechas del período facturado', rd.periodo || noCapt]);
+  if (!r.esDomestica) {
+    filasRecibo.push(['Demanda contratada', rd.demandaContratadaKw != null ? `${rd.demandaContratadaKw.toLocaleString('en-US', { maximumFractionDigits: 2 })} kW` : noCapt]);
+    filasRecibo.push(['Demanda máxima medida', rd.demandaMedidaKw != null ? `${rd.demandaMedidaKw.toLocaleString('en-US', { maximumFractionDigits: 2 })} kW` : noCapt]);
+    filasRecibo.push(['Energía reactiva (kVArh)', rd.kvarh != null ? `${rd.kvarh.toLocaleString('en-US', { maximumFractionDigits: 2 })} kVArh` : noCapt]);
+    filasRecibo.push(['Factor de potencia', rd.factorPotenciaPct != null ? `${rd.factorPotenciaPct.toLocaleString('en-US', { maximumFractionDigits: 2 })} %` : noCapt]);
+  }
   // textCols:[1] -- bug real reportado por el usuario, 2026-11-05 continuacion 11: "el
   // renglon 'periodo' si tiene palomita pero el dato '29 dias' no". Esta es una tabla de
   // TRAZABILIDAD (confirmar lo que se leyo del recibo: dias, kWh, kW de demanda) -- no
@@ -1157,13 +1181,18 @@ function s02(r, leido, onToggle) {
   // muestran montos reales del recibo y se quedan protegidas a proposito). "29 dias"/
   // "2,400 kWh"/"50 kW" son datos capturados, no un resultado financiero calculado por
   // el motor -- mismo criterio que se aplico a g02-calc-mapa.
-  const tablaDatoVerificado = tabla(['Dato verificado', 'Valor'], filasRecibo, { textCols: [1], id: 'g02-datos-recibo-a' });
+  const tablaDatoVerificado = tabla([tieneRespaldoRecibo(r, leido) ? 'Dato verificado' : 'Dato capturado (sin documento que lo respalde)', 'Valor'], filasRecibo, { textCols: [1], id: 'g02-datos-recibo-a' });
   const tablaTotalRecibo = tabla(['Total del recibo', 'Importe'], [
-    ['Servicio con IVA', M(r.pagoRecurrentePeriodo - (r.dap || 0))],
+    ['Servicio con IVA (facturación del período)', M(r.facturacionPeriodo)],
     ['Alumbrado público (DAP)', M(r.dap || 0)],
     ['Pago recurrente del período', M(r.pagoRecurrentePeriodo)],
   ], { id: 'g02-datos-recibo-b' });
   art.append(graficoToggle('g02-datos-recibo', 'Tablas de datos verificados y total del recibo', [tablaDatoVerificado, tablaTotalRecibo]));
+  // El adeudo anterior (arrastre) NO forma parte del pago recurrente del periodo: nota aparte.
+  if (r.arrastre != null) {
+    art.append(avisoCream(`Nota: el recibo trae un adeudo anterior de ${M(r.arrastre)}. Ese arrastre no forma parte del pago recurrente ` +
+      'del período ni se usa en ningún cálculo de ahorro o recuperación.'));
+  }
   // Nota: la aclaracion de "este recibo factura mensual pero PDBT se presenta en
   // bimestres" ya quedo integrada DENTRO de la tabla de arriba (filas "Período del
   // recibo"/"Período del estudio"/"Consumo del último bimestre", ver filasRecibo) --
@@ -1395,7 +1424,7 @@ function s24(r, _leido, onToggle) {
       ['Potencia nominal', 'n × W por módulo ÷ 1000', `${ev.n} × ${r.moduloWp} W ÷ 1000 = ${ev.kwp.toFixed(2)} kWp`],
       ['Inversión total', `Mismo presupuesto de materiales (sección ${refSeccion(12, r)}) recalculado para este "n", con IVA`, M(ev.investment)],
       ['Ahorro anual', `Mismo cálculo mes a mes de la sección ${refSeccion(10, r)} (mismo recibo), recalculado con la generación de este "n" de paneles`, M(ev.ahorroAnual)],
-      ['Recuperación simple', 'Inversión ÷ ahorro BRUTO del año 1 (antes de mantenimiento)', `${M(ev.investment)} ÷ ${M(ev.ahorroAnual)} = ${ev.payback ? ev.payback.toFixed(2) : '—'} años`],
+      ['Recuperación simple', 'Inversión ÷ ahorro NETO del año 1 (ahorro − mantenimiento)', `${M(ev.investment)} ÷ (${M(ev.ahorroAnual)} − ${M(ev.investment * 0.01)}) = ${ev.payback ? ev.payback.toFixed(2) : '—'} años`],
       ['VAN al 10% / TIR', `Mismo flujo a 25 años de la sección ${refSeccion(13, r)}/${refSeccion(14, r)}, recalculado con esta inversión y este ahorro`, `VAN ${M(ev.van)} / TIR ${ev.tir ? PCT(ev.tir) : 'no calculable'}`],
     ], { small: true, textCols: [1], id: 'g19-calc-formula' })),
     avisoCream(`El ahorro no necesariamente sube con más paneles: si el consumo real ya satura el piso de ahorro ` +
@@ -1524,7 +1553,7 @@ function s03(r, _leido, onToggle) {
   if (r.recargoFpPct) filas.push(['+ Recargo por factor de potencia', '+' + M(fd.recargo)]);
   if (huboAjustePrevioIva) filas.push(['Subtotal', M(fd.subtotal)]);
   filas.push(['+ IVA (16%)', M(fd.iva)]);
-  filas.push(['Suma de componentes con IVA', M(fd.subtotal + fd.iva)]);
+  filas.push(['Facturación del período (servicio con IVA, sin DAP)', M(r.facturacionPeriodo)]);
   art.append(graficoToggle('g03-cargos', 'Tabla de componentes del recibo', tabla(['Componente del recibo', 'Importe'], filas, { id: 'g03-cargos' })));
   art.append(p('En palabras simples: "Suministro" es lo que cuesta que CFE le dé servicio, sin importar cuánto ' +
     'consuma. "Distribución" y "Transmisión" son el costo de llevar la electricidad desde la planta hasta su ' +
@@ -1678,7 +1707,7 @@ function calculoReciboDomestico(r) {
 }
 
 // ---------- 04: que cargos pueden disminuir ----------
-function s04(r, _leido, onToggle) {
+function s04(r, leido, onToggle) {
   const art = crearSeccion(4, 'Qué cargos pueden disminuir', '¿Cuánto de la factura SÍ baja con paneles solares, y cuánto no?', r, onToggle);
   // razon: SIEMPRE calculado desde r.tarifa/r.meta de ESTE estudio (razonCargosPuedenDisminuir,
   // tarifaDoctrina.js) -- nunca un texto heredado de un machote o de otra tarifa. Fuente
@@ -1686,7 +1715,9 @@ function s04(r, _leido, onToggle) {
   // de la Cotización 40, COBAEB Plantel 26/PDBT, decía "Tarifa GDMTO" con doctrina de
   // demanda que no le correspondía a ese recibo).
   const razon = razonCargosPuedenDisminuir(r);
-  art.append(badgeEstado('comprobado'));
+  // Etiqueta solo con respaldo (auditoria ID 22, 2026-12): "Comprobado" unicamente si el recibo
+  // se leyo o se adjunto; capturado a mano sin documento es un criterio de la doctrina tarifaria.
+  art.append(badgeEstado(tieneRespaldoRecibo(r, leido) ? 'comprobado' : 'supuesto'));
   art.append(p(`Tarifa ${r.tarifa}. ${razon}`));
   const montoReduc = r.meta.reducibles.reduce((s, k) => s + (r.cargos[k] || 0), 0);
   const montoNoReduc = r.meta.noReducibles.reduce((s, k) => s + (r.cargos[k] || 0), 0);
@@ -1817,7 +1848,8 @@ function s05(r, _leido, onToggle) {
   const art = crearSeccion(5, 'Consumo anual: base disponible', '¿Con qué consumo anual se dimensiona el sistema?', r, onToggle);
   const historial = r.historial;
   if (historial && historial.length >= 3) {
-    art.append(badgeEstado('comprobado'));
+    // "Comprobado" solo si el historial viene impreso en el recibo; capturado a mano = "Declarado".
+    art.append(badgeEstado(r.historialDelRecibo ? 'comprobado' : 'declarado'));
     // BUG REAL encontrado y corregido 2026-11-11, mismo patron que s01 (ver commit
     // 9ecd60a): este parrafo SOLO se crea cuando ya hay >=3 periodos de historial -- un
     // cliente nuevo normalmente arranca SIN historial todavia, mientras que una
@@ -1885,9 +1917,9 @@ function s05(r, _leido, onToggle) {
         'facturando ahora, normalizado a kWh/mes y multiplicado por 12 para el consumo anual:'),
     // textCols:[1] -- kWh capturado/derivado del historial, no un monto en pesos. Bug
     // real reportado por el usuario, 2026-11-05 continuacion 11.
-    graficoToggle('g05-calc-periodos', 'Tabla de períodos usados', tabla(['Período usado', 'kWh (normalizado a 30.5 días/mes)'], hayHistorialUsado
+    graficoToggle('g05-calc-periodos', 'Tabla de períodos usados', tabla(['Período usado', `kWh/mes (período ÷ ${r.mesesPorPeriodo} ${r.mesesPorPeriodo === 1 ? 'mes' : 'meses'})`], hayHistorialUsado
       ? r.consumosMensualesUsados.map((kwh, i) => [`Historial P${i + 1}`, `${kwh.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`])
-      : [['Período facturado actual (sin historial)', `${r.periodoKwh.toLocaleString('en-US')} kWh ÷ ${r.periodoDias} días × 30.5 = ${r.consumosMensualesUsados[0].toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`]],
+      : [['Período facturado actual (sin historial)', `${r.periodoKwh.toLocaleString('en-US')} kWh ÷ ${r.mesesPorPeriodo} ${r.mesesPorPeriodo === 1 ? 'mes' : 'meses'} = ${r.consumosMensualesUsados[0].toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`]],
       { small: true, textCols: [1], id: 'g05-calc-periodos' })),
     graficoToggle('g05-calc-formula', 'Tabla de fórmula del consumo anual', (() => {
       // Bug real encontrado en auditoria, 2026-11-10: esta fila mostraba r.annualKwh/12,
@@ -2044,13 +2076,14 @@ function s06(r, _leido, onToggle) {
   // (pedido del usuario, 2026-11-01: "pon la formula como obtuviste la cantidad de paneles").
   art.append(bloqueCalculo(6, [
     p('Fórmula de dimensionamiento: número de paneles = (consumo mensual de referencia × cobertura objetivo) ÷ ' +
-      'generación mensual estimada de UN panel, redondeado siempre hacia arriba (nunca se recomienda instalar una ' +
-      'fracción de panel). Paso a paso, con los números reales de este estudio:'),
+      'generación mensual estimada de UN panel, redondeado al entero superior (nunca se instala una fracción de panel); ' +
+      'si el resultado excede al entero inferior en menos de 0.5 % no se agrega un panel extra, porque esa diferencia no cambia ninguna cifra del estudio de forma material. ' +
+      'Paso a paso, con los números reales de este estudio:'),
     graficoToggle('g06-calc-formula', 'Tabla de fórmula de dimensionamiento', tabla(['Paso', 'Qué incluye', 'Operación', 'Resultado'], [
       ['1', 'Consumo mensual de referencia', r.basisConsumo || 'Normalizado del período facturado', `${consumoMensualRef.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`],
       ['2', 'Consumo a cubrir (con margen de cobertura)', `${consumoMensualRef.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes × ${cobertura} de cobertura`, `${consumoACubrir.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`],
-      ['3', `Generación mensual de 1 panel (${r.moduloWp} W)`, `${r.moduloWp} W ÷ 1000 × 30.5 días × ${r.horasUtiles} h-sol/día`, `${genPanelMensual.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`],
-      ['4', 'Paneles necesarios', `${consumoACubrir.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh ÷ ${genPanelMensual.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh, redondeado hacia arriba`, `${r.n} paneles`],
+      ['3', `Generación mensual de 1 panel (${r.moduloWp} W)`, `${r.moduloWp} W ÷ 1000 × ${r.horasUtiles} h-sol/día × 365 días ÷ 12 meses`, `${genPanelMensual.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh/mes`],
+      ['4', 'Paneles necesarios', `${consumoACubrir.toLocaleString('en-US', { maximumFractionDigits: 1 })} kWh ÷ ${genPanelMensual.toLocaleString('en-US', { maximumFractionDigits: 2 })} kWh = ${(consumoACubrir / genPanelMensual).toLocaleString('en-US', { maximumFractionDigits: 2 })}, redondeado al entero (tolerancia 0.5 %)`, `${r.n} paneles`],
       ['5', 'Potencia nominal del sistema', `${r.n} paneles × ${r.moduloWp} W ÷ 1000`, `${r.kwp.toFixed(2)} kWp`],
     ], { small: true, textCols: [1, 2], id: 'g06-calc-formula' })),
     avisoCream(r.metodoGeneracion || 'Criterio de horas-sol fijas, no una simulación con PVGIS ni datos de irradiancia reales del sitio.'),
@@ -2091,7 +2124,7 @@ function s07(r, _leido, onToggle) {
     `ver aviso abajo). Esta comparación es de PROMEDIOS; para ver ${r.esBimestral ? 'bimestre por bimestre' : 'mes por mes'} contra su historial real, baja a la ` +
     'gráfica de abajo.'));
   art.append(graficoToggle('g07-tarjetas-rendimiento', 'Tarjetas: producción anual y rendimiento', tarjetas([
-    [`${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`, 'Producción anual regional estimada'],
+    [`${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`, 'Producción anual estimada (horas-sol, criterio del usuario)'],
     [(r.gen / r.kwp).toLocaleString('en-US', { maximumFractionDigits: 2 }), 'kWh por kWp al año de referencia'],
     [`${r.kwp.toFixed(2)} kWp`, 'Potencia nominal de cálculo'],
   ])));
@@ -2208,7 +2241,7 @@ function s07(r, _leido, onToggle) {
   art.append(detalle('Ver detalle', tabla([r.esBimestral ? 'Bimestre' : 'Mes', 'Generación estimada', 'Consumo extrapolado'],
     r.rowsPresentacion.map(x => [x.mes, `${x.generacionKwh.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`, `${x.consumoExtrapoladoKwh.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`]), { small: true, id: 'g07-detalle-mensual' })));
   art.append(badgeEstado('supuesto'));
-  art.append(avisoCream(r.metodoGeneracion || 'Criterio preliminar de horas-sol fijas (4.5 h/día, 30.5 días/mes), ' +
+  art.append(avisoCream(r.metodoGeneracion || 'Criterio preliminar de horas-sol fijas (4.5 h/día × 365 días/año, criterio del usuario), ' +
     'no una simulación con PVGIS ni datos de irradiancia reales del sitio. No hay simulación de sombras exactas ' +
     'del inmueble ni descuento de pérdidas de sistema. Generar el equivalente al 100% de los kWh consumidos no ' +
     'significa ahorrar el 100% de la factura ni disponer de respaldo durante apagones.'));
@@ -2218,7 +2251,7 @@ function s07(r, _leido, onToggle) {
       `número casi constante -- ver sección ${refSeccion(6, r)} para cómo se obtuvo el número de paneles/kWp).`),
     graficoToggle('g07-calc-formula', 'Tabla de fórmula de generación anual', tabla(['Variable', 'Cómo se obtuvo', 'Valor'], [
       ['Potencia nominal', `Sección ${refSeccion(6, r)}: paneles × W por panel ÷ 1000`, `${r.kwp.toFixed(2)} kWp`],
-      ['Índice kWh/kWp al año', 'Horas-sol fijas × 30.5 días/mes × 12 meses (criterio del estudio)', `${(r.gen / r.kwp).toLocaleString('en-US', { maximumFractionDigits: 2 })} kWh/kWp`],
+      ['Índice kWh/kWp al año', `${r.horasUtiles} h-sol/día × 365 días/año (criterio del usuario)`, `${(r.gen / r.kwp).toLocaleString('en-US', { maximumFractionDigits: 2 })} kWh/kWp`],
       ['Generación anual estimada', `${r.kwp.toFixed(2)} kWp × ${(r.gen / r.kwp).toLocaleString('en-US', { maximumFractionDigits: 2 })} kWh/kWp`, `${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh/año`],
     ], { small: true, textCols: [1], id: 'g07-calc-formula' })),
     p('La generación mensual de cada mes (usada en la gráfica arriba) reparte este mismo total anual entre los 12 ' +
@@ -2246,8 +2279,8 @@ function s08(r, _leido, onToggle) {
     p('Fórmulas (constantes de referencia, no específicas de este inmueble):'),
     graficoToggle('g08-calc-formula', 'Tabla de fórmulas de impacto ambiental', tabla(['Indicador', 'Fórmula', 'Sustitución'], [
       ['CO2 evitado al año', `Generación anual (kWh) × ${FACTOR_CO2_KG_KWH} kg CO2/kWh`, `${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh × ${FACTOR_CO2_KG_KWH} = ${co2Kg.toLocaleString('en-US', { maximumFractionDigits: 0 })} kg = ${co2Ton.toFixed(1)} ton`],
-      ['Árboles equivalentes', `CO2 evitado (kg) ÷ ${CO2_KG_POR_ARBOL_ANIO.toFixed(0)} kg CO2/árbol/año`, `${co2Kg.toLocaleString('en-US', { maximumFractionDigits: 0 })} ÷ ${CO2_KG_POR_ARBOL_ANIO.toFixed(0)} = ${arboles.toFixed(0)} árboles`],
-      ['CO2 acumulado 25 años', 'CO2 evitado al año × 25 (sin descontar degradación de paneles)', `${co2Ton.toFixed(1)} × 25 = ${(co2Ton * 25).toFixed(0)} ton`],
+      ['Árboles equivalentes', `CO2 evitado (kg) ÷ ${CO2_KG_POR_ARBOL_ANIO.toFixed(0)} kg CO2/árbol/año`, `${co2Kg.toLocaleString('en-US', { maximumFractionDigits: 0 })} ÷ ${CO2_KG_POR_ARBOL_ANIO.toFixed(0)} = ${arboles.toLocaleString('en-US', { maximumFractionDigits: 0 })} árboles`],
+      ['CO2 acumulado 25 años', 'CO2 evitado al año × 25 (sin descontar degradación de paneles)', `${co2Ton.toFixed(1)} × 25 = ${(co2Ton * 25).toLocaleString('en-US', { maximumFractionDigits: 0 })} ton`],
     ], { small: true, textCols: [1], id: 'g08-calc-formula' })),
   ], r));
   return art;
@@ -2268,14 +2301,38 @@ function s09(r, _leido, onToggle) {
   // distinto al toggle que se quita aqui.
   art.append(tabla(['Criterio', 'Aplicación'], [
     ['Compensación', 'Medición neta: lo que generan los paneles se resta directo de su consumo del mes, en vez de vendérselo a CFE aparte. Requiere contrato y medidor autorizados.'],
-    ['Energía aplicada', 'Cada mes se compara cuánto consumió contra cuánto generaron los paneles ese mismo mes, y se usa el MENOR de los dos — así nunca se le da más ahorro del que realmente generó (se reserva además un 1% de margen de seguridad).'],
+    ['Energía aplicada', 'Cada mes se compara cuánto consumió contra cuánto generaron los paneles ese mismo mes, y se usa el MENOR de los dos — así nunca se le da más ahorro del que realmente generó (no se reserva ningún margen adicional: la generación ya es la producción útil declarada).'],
     ['Excedentes entre meses', 'Si algún mes los paneles generan más de lo que consume, ese sobrante no se guarda para el siguiente mes ni se vende aparte: el modelo no le da ningún valor económico.'],
-    [listaConceptos(r.meta.noReducibles), 'Se conserva su gasto de referencia proporcional a días, sin presupuestar ahorro adicional.'],
-    ['IVA y DAP', 'Se incluye IVA 16%. Se conserva el DAP observado en los pagos modelados.'],
+    [listaConceptos(r.meta.noReducibles), 'Se conserva su monto del recibo (el mismo cada mes), sin presupuestar ahorro adicional.'],
+    ...filasCriteriosModelo(r),
+    ['BT, factor de potencia, IVA y DAP', 'Se incluye el 2% de baja tensión cuando el recibo lo trae y el IVA 16%. El cargo o bonificación por factor de potencia no se proyecta (no se promete reducirlo ni se cuenta como ahorro). Se conserva el DAP observado cada mes.'],
   ], { textCols: [1], id: 'g09-criterios' }));
-  art.append(badgeEstado('comprobado'));
+  art.append(badgeEstado('supuesto'));
   art.append(avisoCream('Esta estimación no es una refacturación oficial de CFE ni una garantía mínima de ahorro.'));
   return art;
+}
+
+// Texto del % de ahorro por mes/bimestre: se arma SIEMPRE con los mismos renglones que muestra la
+// tabla (auditoria ID 22, 2026-12: la narrativa afirmaba un patron -- "consumo bajo => % bajo" --
+// que la tabla contradecia). Solo afirma lo que se puede leer en la tabla.
+function textoVariacionPctAhorro(r) {
+  const unidad = r.esBimestral ? 'bimestres' : 'meses';
+  const filas = r.rowsPresentacion.filter(x => x.pagoSinSolarMxn);
+  if (!filas.length) return '';
+  const pct = x => x.ahorroEstimadoMxn / x.pagoSinSolarMxn;
+  let min = filas[0], max = filas[0];
+  for (const x of filas) { if (pct(x) < pct(min)) min = x; if (pct(x) > pct(max)) max = x; }
+  const igual = PCT(pct(max)) === PCT(pct(min));
+  const nombresFijos = listaConceptos(r.meta.noReducibles);
+  const refPiso = r.pisoMensual != null ? r.pisoMensual : r.pisoPeriodo;
+  if (igual) {
+    return `El % de ahorro es prácticamente el mismo en todos los ${unidad} (${PCT(pct(min))}). ${nombresFijos} se siguen cobrando ` +
+      `completos sin importar cuánta energía solar se produzca (ver sección ${refSeccion(4, r)}).`;
+  }
+  return `El % de ahorro no es igual todos los ${unidad}: en la tabla va de ${PCT(pct(min))} (${min.mes}) a ${PCT(pct(max))} (${max.mes}). ` +
+    `La diferencia viene de que ${nombresFijos} se siguen cobrando completos sin importar cuánta energía solar se produzca ` +
+    `(ver sección ${refSeccion(4, r)}), de que el pago con paneles nunca baja del piso de ${M(refPiso)}, y de que la duración de cada ` +
+    `${r.esBimestral ? 'bimestre' : 'mes'} cambia el consumo y la generación de ese período.`;
 }
 
 // ---------- 10: cuanto pagaria y ahorraria ----------
@@ -2290,7 +2347,7 @@ function s10(r, _leido, onToggle) {
   art.append(graficoToggle('g10-anual', 'Gráfica anual: sin paneles vs. con paneles', barraHorizontal([
     [textoChico('Hoy, sin paneles (al año)'), r.annualbefore, 'var(--cfe-navy,#163b4c)'],
     [textoChico('Con paneles (al año)'), r.annualafter, 'var(--cfe-teal,#21798b)'],
-  ]), { notaAlternativa: `Alternativa más detallada: la misma comparación pero ${r.esBimestral ? 'bimestre a bimestre' : 'mes a mes'}, en la sección ${refSeccion(15, r)}.` }));
+  ]), seccionActivaEnDoc(15, r) ? { notaAlternativa: `Alternativa más detallada: la misma comparación pero ${r.esBimestral ? 'bimestre a bimestre' : 'mes a mes'}, en la sección ${refSeccion(15, r)}.` } : {}));
   art.append(graficoToggle('g10-tabla-comparativa', 'Tabla comparativa sin/con sistema', tabla(['Concepto comparable', 'Sin sistema', 'Con sistema estimado'], [
     ['Gasto anual de referencia', M(r.annualbefore), M(r.annualafter)],
     [`Promedio ${unidadAdjetivo} del año`, M(r.annualbefore / nPeriodosAnio10), M(r.annualafter / nPeriodosAnio10)],
@@ -2305,7 +2362,8 @@ function s10(r, _leido, onToggle) {
   art.append(avisoCream('Son estimaciones con las bases descritas. El ahorro real se medirá después de operar, comparando recibos equivalentes y cambios de consumo.'));
   art.append(bloqueCalculo(10, [
     p(`Análisis mes a mes del año de referencia: para cada mes se simula el pago real (sin paneles) y el pago con ` +
-      `el sistema propuesto, usando la MISMA fórmula de facturación de la sección ${refSeccion(3, r)} -- no es un promedio repartido, ` +
+      `el sistema propuesto, usando la MISMA fórmula de facturación de la sección ${refSeccion(3, r)}, con una sola tarifa variable por kWh derivada del recibo${r.tarifaVariableKwh != null ? ` ($${r.tarifaVariableKwh.toFixed(5)}/kWh)` : ''}, ` +
+      `la misma parte fija cada período y el piso de pago como mínimo -- no es un promedio repartido, ` +
       `es un cálculo independiente por mes con la generación solar y el consumo de ese mes.` +
       (r.esBimestral ? ` La tabla de abajo agrupa esos 12 meses ya calculados en 6 bimestres (sumando cada par)${r.tarifa === 'PDBT' ? ' -- en PDBT la presentación es siempre en bimestres, sin importar los días del período de este recibo en particular' : ', para que coincida con la periodicidad de su recibo'} -- ningún mes se recalcula distinto.` : '')),
     graficoToggle('g10-calc-mensual', r.esBimestral ? 'Tabla bimestral detallada' : 'Tabla mensual detallada',
@@ -2314,10 +2372,7 @@ function s10(r, _leido, onToggle) {
         M(row.pagoSinSolarMxn), M(row.pagoConSolarEstimadoMxn), M(row.ahorroEstimadoMxn),
         row.pagoSinSolarMxn ? PCT(row.ahorroEstimadoMxn / row.pagoSinSolarMxn) : '—',
       ]), { small: true, id: 'g10-calc-mensual' })),
-    p(`El % de ahorro no es igual todos los ${r.esBimestral ? 'bimestres' : 'meses'}: en los ${r.esBimestral ? 'bimestres' : 'meses'} donde el consumo real es bajo frente a la ` +
-      `generación de los paneles, el ahorro porcentual también es más bajo -- ${listaConceptos(r.meta.noReducibles)} ` +
-      `se siguen cobrando completos sin importar cuánta energía solar se produzca ese ${unidadSingular} (ver sección ${refSeccion(4, r)}). En los ` +
-      `${r.esBimestral ? 'bimestres' : 'meses'} de consumo más alto, el sistema cubre una porción mayor del total y el % de ahorro sube.`),
+    p(textoVariacionPctAhorro(r)),
   ], r));
   return art;
 }
@@ -2384,15 +2439,16 @@ function s13(r, _leido, onToggle) {
   const roi = r.investment ? r.ahorroAnual / r.investment : 0;
   const bc = beneficioCosto(r);
   const reposicionAnio = (r.flujo25Rows || []).find(x => x.reposicionMxn)?.anio;
-  // "Recuperación simple"/"ROI anual simple" NUNCA restan mantenimiento (r.payback =
-  // investment/ahorroAnual, roi = ahorroAnual/investment, ambos en resultado.js/arriba)
+  // "Recuperación simple" SI resta el mantenimiento anual desde la auditoria ID 22 (2026-12:
+  // r.payback = investment/(ahorroAnual - om1)); "ROI anual simple" sigue siendo BRUTO
+  // (ahorroAnual/investment)
   // -- son deliberadamente un atajo rapido, distinto de "Recuperación del flujo" (que
   // SI incluye mantenimiento/reposicion/degradacion via flujo25Rows). Antes el texto
   // decia "neto" sin que el numero lo fuera (auditoria 2026-11-06, hallazgo 2) -- ahora
   // dice BRUTO explicitamente, en vez de cambiar el calculo (que es un atajo valido,
   // solo estaba mal rotulado).
   const filasInd = [
-    ['Recuperación simple', r.payback ? `${r.payback.toFixed(1)} años: inversión / ahorro BRUTO del primer año (antes de mantenimiento).` : 'Sin recuperación con el ahorro del primer año.'],
+    ['Recuperación simple', r.payback ? `${r.payback.toFixed(1)} años: inversión / ahorro NETO del primer año (ahorro de factura − mantenimiento de ${M(r.om1)}).` : 'Sin recuperación con el ahorro del primer año.'],
     ['Recuperación del flujo', r.recuperacionAcumulada ? `${r.recuperacionAcumulada.toFixed(1)} años, considerando degradación, mantenimiento creciente${reposicionAnio ? ` y reposición del inversor en el año ${reposicionAnio}.` : '.'}` : 'No se recupera dentro del horizonte de 25 años.'],
     ['ROI anual simple', `${PCT(roi)}: ahorro BRUTO del primer año (antes de mantenimiento) / inversión.`],
     ['TIR (tasa interna de retorno)', r.tir ? `${PCT(r.tir)} del flujo de 25 años: equivale a la ganancia anual de invertir ese dinero ahí en vez de en otra parte. No es una tasa garantizada.` : 'No calculable con un solo cambio de signo.'],
@@ -2436,7 +2492,7 @@ function s13(r, _leido, onToggle) {
   art.append(bloqueCalculo(13, [
     p('Fórmulas con los números reales de este estudio:'),
     graficoToggle('g13-calc-formula', 'Tabla de fórmulas de indicadores', tabla(['Indicador', 'Fórmula', 'Sustitución'], [
-      ['Recuperación simple', 'Inversión ÷ ahorro BRUTO del año 1 (antes de mantenimiento)', `${M(r.investment)} ÷ ${M(r.ahorroAnual)} = ${r.payback ? r.payback.toFixed(2) : '—'} años`],
+      ['Recuperación simple', 'Inversión ÷ ahorro NETO del año 1 (ahorro − mantenimiento)', `${M(r.investment)} ÷ (${M(r.ahorroAnual)} − ${M(r.om1)}) = ${r.payback ? r.payback.toFixed(2) : '—'} años`],
       ['ROI anual simple', 'Ahorro BRUTO del año 1 (antes de mantenimiento) ÷ inversión', `${M(r.ahorroAnual)} ÷ ${M(r.investment)} = ${PCT(roi)}`],
       ['VAN al 10%', 'Σ (flujo neto del año / 1.10^año) − inversión inicial, a 25 años', `${M(r.van)} (ver la curva de flujo arriba)`],
       ['TIR', 'Tasa de descuento que hace VAN = 0 del mismo flujo de 25 años', r.tir ? PCT(r.tir) : 'no calculable (el flujo no cambia de signo una sola vez)'],
@@ -2498,7 +2554,7 @@ function s15(r, _leido, onToggle) {
   const mesesAbrev = r.esBimestral ? r.rowsPresentacion.map(x => x.mes.replace('Bimestre', 'Bim')) : r.rowsPresentacion.map(x => x.mes.slice(0, 3));
   art.append(graficoToggle('g15-mensual', r.esBimestral ? 'Gráfica bimestral: sin solar vs. con solar' : 'Gráfica mensual: sin solar vs. con solar',
     barraAgrupada(mesesAbrev, textoChico('Sin solar'), r.rowsPresentacion.map(x => x.pagoSinSolarMxn), textoChico('Con solar estimado'), r.rowsPresentacion.map(x => x.pagoConSolarEstimadoMxn), { fmt: M }),
-    { notaAlternativa: `Alternativa más resumida: la misma comparación pero en total anual, en la sección ${refSeccion(10, r)}.` }));
+    seccionActivaEnDoc(10, r) ? { notaAlternativa: `Alternativa más resumida: la misma comparación pero en total anual, en la sección ${refSeccion(10, r)}.` } : {}));
   art.append(detalle(`Ver tabla ${r.esBimestral ? 'bimestre a bimestre' : 'mes a mes'}`, tabla([r.esBimestral ? 'Bimestre' : 'Mes', 'Sin solar', 'Con solar estimado', 'Ahorro estimado'],
     r.rowsPresentacion.map(x => [x.mes, M(x.pagoSinSolarMxn), M(x.pagoConSolarEstimadoMxn), M(x.ahorroEstimadoMxn)]), { small: true, id: 'g15-detalle-mensual' })));
   art.append(p(`Total anual: ${M(r.annualbefore)} sin solar y ${M(r.annualafter)} con solar. Ahorro estimado: ${M(r.ahorroAnual)}.`));
@@ -2582,7 +2638,7 @@ function s18(r, _leido, onToggle) {
   art.append(graficoToggle('g22-condiciones-pago', 'Tabla de condiciones de pago sugeridas', tabla(['Condiciones de pago sugeridas', ''], COMERCIAL.pagos.map(pg => [`${Math.round(pg.porcentaje * 100)}%`, pg.hito]), { textCols: [1], id: 'g22-condiciones-pago' })));
   art.append(p(COMERCIAL.naturalezaCondiciones));
   art.append(detalle('Ver cronograma estimado', tabla(['Etapa', 'Plazo estimado'], COMERCIAL.cronograma, { small: true, textCols: [1], id: 'g22-detalle-cronograma' })));
-  art.append(badgeEstado('declarado'));
+  art.append(badgeEstado('supuesto'));
   art.append(avisoCream('Los precios deberán actualizarse antes de contratar. Las garantías serán las ' +
     'documentadas para los equipos y trabajos efectivamente suministrados.'));
   return art;
@@ -2634,7 +2690,7 @@ function s21(r, _leido, onToggle) {
   const art = crearSeccion(25, 'Fuentes y trazabilidad del cálculo', '¿En qué se basa cada número de este estudio?', r, onToggle);
   art.append(graficoToggle('g25-fuentes', 'Tabla de fuentes y trazabilidad', tabla(['Elemento', 'Fuente'], [
     ['Documento principal', `Recibo CFE del servicio ${r.noServicio || 'por confirmar'}${r.periodoDias ? ', período ' + r.periodoDias + ' días' : ''}.`],
-    ['Producción', r.metodoGeneracion || 'Criterio preliminar de horas-sol fijas (4.5 h/día, 30.5 días/mes), no PVGIS ni irradiancia real del sitio.'],
+    ['Producción', r.metodoGeneracion || 'Criterio preliminar de horas-sol fijas (4.5 h/día × 365 días/año, criterio del usuario), no PVGIS ni irradiancia real del sitio.'],
     ['Marco tarifario', 'Acuerdo CNE 2026, apartados 3.1.2, 5.1, 5.2 y 5.5. sidof.segob.gob.mx/notas/docFuente/5783862'],
     ['Compensación', 'Metodología de medición neta del Anexo I de RES/142/2017 y contrato que corresponda al suministro.'],
     ['DAP', 'Ley de Ingresos del municipio correspondiente para el ejercicio vigente; verificar artículo y porcentaje de estímulo aplicable al inmueble específico.'],

@@ -1121,6 +1121,17 @@ se reinventa una formula aqui, solo se traduce.
   presentación en `secciones.js` (import nuevo de `R` desde `motor.js`, sin cambios al
   motor mismo). Cache del service worker bumpeado a `v31`.
 
+### Auditoria del estudio ID 22 (GDMTO): defectos del generador corregidos (2026-12-16)
+- **Facturacion del periodo** = subtotal (componentes + 2 % BT +/- factor de potencia) + IVA, una sola cifra (`r.facturacionPeriodo`) en portada, seccion 2 y seccion 3. **Pago recurrente** = facturacion + DAP; el adeudo anterior solo sale como nota aparte (`r.arrastre`).
+- **Consumo**: una sola cifra = promedio del historial / meses por periodo (`mesesPorPeriodo`); consumo anual = 12 x esa cifra. Sin historial se usa el unico periodo disponible y el texto lo dice.
+- **Generacion** con 365 dias (kWp x horas-sol x 365; mensual = anual/12). `DIAS_MES_REF` = 365/12. Dimensionado con tolerancia de 0.5 % (`TOLERANCIA_DIMENSIONADO`) para no agregar un panel por una fraccion minima.
+- **Tabla mes a mes** (`flujoMensualAnual` con `opciones.diasMesEquivalente`): una sola tarifa variable derivada del recibo, parte fija y DAP constantes por mes, piso de pago aplicado a cada mes, sin reserva del 1 % y sin cargo/bonificacion de FP en las columnas (igual que el piso). El flujo legado (pruebas del motor) se conserva.
+- **Payback** con ahorro neto (ahorro - mantenimiento 1 %); `r.paybackBruto` conserva el bruto.
+- **Costos**: precio unitario a 2 decimales, importe = cantidad x unitario, residuo de centavos en el ultimo renglon "lote". "Protecciones y puesta a tierra" y "Canalizacion y fijaciones" ahora son partidas separadas.
+- **Datos del recibo** (fechas, demanda contratada/medida, kVArh, FP): extraidos en `recibo.js` (mejor esfuerzo), casillas nuevas en el formulario (`rc*`), `r.reciboDatos`; lo no capturado dice "no capturado".
+- **Forma**: etiquetas Comprobado/Declarado solo con respaldo (recibo leido/adjunto), remisiones a secciones no incluidas se quitan del PDF, erratas conocidas corregidas al mostrar (`corregirErratas`), horas-sol siempre "criterio del usuario", texto del % de ahorro generado desde la propia tabla.
+- Bug real aparte: `descargarParam` no estaba declarado en `app.js` (rompia `?descargar=pdf|excel|zip`).
+
 ### Estado al 2026-11-29: lote 40, anexados/independientes, historial y auditoria de funciones
 
 Rama de trabajo `claude/correcciones-auditoria-2026-11-29` (desde `master` @ 9cf4b17). Sin

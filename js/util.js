@@ -75,7 +75,7 @@ export function fechaBaseVigenciaDeProyecto(proyecto) {
 // el resto del documento (tablas, rowsPresentacion) ya se agrupa en 6 bimestres para
 // ese mismo caso, asi que el texto y las tablas por fin dicen lo mismo.
 export function cadenciaPeriodo(periodoDias, esBimestral) {
-  const DIAS_MES_REF_LOCAL = 30.5;
+  const DIAS_MES_REF_LOCAL = 365 / 12;
   if (esBimestral) return { adjetivo: 'bimestral', frase: 'cada período (bimestral, cada 2 meses)', periodosPorAnio: 6 };
   const periodosPorAnio = periodoDias > 0 ? Math.round(365 / periodoDias) : 12;
   if (periodosPorAnio >= 11) return { adjetivo: 'mensual', frase: 'cada mes', periodosPorAnio: 12 };
@@ -100,7 +100,10 @@ const GRUPOS_PRESUPUESTO = {
   'Inversor': ['inversor'],
   'Estructura y anclaje': ['estructura'],
   'Cableado y conectores': ['cable', 'conector'],
-  'Protecciones y tierra': ['proteccion', 'tierra', 'canalizacion'],
+  // Auditoria ID 22 (2026-12): la canalizacion/fijaciones ($11,520 en el ID 22) estaba
+  // incluida dentro de "Protecciones y tierra" sin decirlo -- ahora tiene su propia linea.
+  'Protecciones y puesta a tierra': ['proteccion', 'tierra'],
+  'Canalización y fijaciones': ['canalizacion'],
   'Ingeniería, trámites y monitoreo': ['ingenieria', 'tramite', 'gestion', 'monitoreo'],
   'Flete y mano de obra': ['flete', 'mano de obra', 'maniobra', 'puesta en marcha'],
 };
@@ -147,3 +150,45 @@ export const EXPLICACION_TARIFA = {
   DAC: 'tarifa doméstica de alto consumo: un precio único por kWh, más caro que la tarifa doméstica ' +
     'normal, sin los escalones baratos iniciales.',
 };
+
+// Filas de "criterios del modelo" que dependen de los numeros de ESTE estudio (tarifa variable
+// unica, piso de pago). Fuente unica para la vista (secciones.js) y el PDF legado
+// (propuesta.js) -- auditoria ID 22 (2026-12).
+export function filasCriteriosModelo(r) {
+  const fil = [];
+  if (!r.esDomestica && r.tarifaVariableKwh != null) {
+    const montoVariable = r.meta.reducibles.reduce((s, k) => s + (r.cargos[k] || 0), 0);
+    fil.push(['Tarifa variable única',
+      `Los cargos que bajan con la energía (${listaConceptos(r.meta.reducibles)}) se convierten en UNA sola tarifa por kWh: ` +
+      `${M(montoVariable)} ÷ ${r.periodoKwh.toLocaleString('en-US')} kWh del período = $${r.tarifaVariableKwh.toFixed(5)}/kWh, aplicada igual a todos los meses.`]);
+  }
+  fil.push(['Piso de pago',
+    `Ningún mes con paneles se modela por debajo del piso de ${M(r.pisoMensual != null ? r.pisoMensual : r.pisoPeriodo)} ` +
+    '(parte fija + DAP + IVA, aun con consumo neto cero).']);
+  return fil;
+}
+
+// Erratas conocidas en textos editados a mano y guardados en el proyecto (auditoria ID 22,
+// 2026-12): "relizar", "resibir", "Conponentes", "ELÉTRICA", "consumio"... Se corrigen AL
+// MOSTRAR/EXPORTAR (nunca se reescribe lo guardado) y solo palabras completas, sin tocar cifras.
+const ERRATAS = [
+  [/\brelizar\b/gi, 'realizar'], [/\brelización\b/gi, 'realización'], [/\bresibir\b/gi, 'recibir'],
+  [/\bconponentes?\b/gi, (m) => 'Componente' + (m.toLowerCase().endsWith('s') ? 's' : '')],
+  [/\bel[ée]tric(a|o|as|os)\b/gi, (m, f) => 'eléctric' + f],
+  [/\bcomsumo\b/gi, 'consumo'], [/\bconsumio\b/gi, 'consumió'], [/\bel[ée]ctricidad\b/gi, 'electricidad'],
+  [/\bparametros\b/gi, 'parámetros'], [/\bultimos\b/gi, 'últimos'],
+];
+function igualarMayusculas(orig, nuevo) {
+  if (orig === orig.toUpperCase() && orig.length > 1) return nuevo.toUpperCase();
+  if (orig[0] === orig[0].toUpperCase()) return nuevo[0].toUpperCase() + nuevo.slice(1);
+  return nuevo;
+}
+export function corregirErratas(texto) {
+  if (typeof texto !== 'string' || !texto) return texto;
+  let t = texto;
+  for (const [re, rep] of ERRATAS) {
+    t = t.replace(re, (...a) => igualarMayusculas(a[0], typeof rep === 'function' ? rep(...a) : rep));
+  }
+  // "ACUERDO,A LA" / "CUAUTLANCINGO,PUE." -> espacio despues de la coma entre letras.
+  return t.replace(/([A-Za-zÁÉÍÓÚÑáéíóúñ]),([A-Za-zÁÉÍÓÚÑáéíóúñ])/g, '$1, $2');
+}

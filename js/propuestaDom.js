@@ -110,6 +110,14 @@ function limpiarParaPdf(texto) {
     .replace(/[→➜➔⇒↦]/g, ' -> ')
     .replace(/[↔⇔]/g, ' <-> ')
     .replace(/[•‣▪]/g, '-')
+    // Sin remisiones a secciones que NO estan en este documento (auditoria ID 22, 2026-12):
+    // refSeccion() devuelve "correspondiente" cuando la seccion citada esta apagada o no existe
+    // -- en pantalla es un aviso, pero en el PDF entregado no puede quedar "ver la seccion
+    // correspondiente" apuntando a nada. Se quita la remision (o se vuelve "este estudio").
+    .replace(/\s*\((?:ver |vea )?(?:las? )?secci(?:ón|ones) correspondientes?(?:\s*(?:\/|y|,)\s*correspondientes?)*[^)]*\)/gi, '')
+    .replace(/,?\s*en las? secci(?:ón|ones) correspondientes?(?:\s*(?:\/|y|,)\s*correspondientes?)*/gi, '')
+    .replace(/\b(de|en) las? secci(?:ón|ones) correspondientes?(?:\s*(?:\/|y|,)\s*correspondientes?)*/gi, '$1 este estudio')
+    .replace(/\b(?:[Vv]er )?secci(?:ón|ones) correspondientes?(?:\s*(?:\/|y|,)\s*correspondientes?)*/g, 'este estudio')
     .replace(/[^\x00-\xFF]/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();

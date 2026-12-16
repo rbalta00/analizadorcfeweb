@@ -6,10 +6,14 @@
 import {
   construirInvoice, construirInvoiceDomestica, pisoDeAhorro, flujoMensualAnual, agruparBimestral,
   dimensionarHorasSol, normalizarConsumoMensual, presupuestar, costoInversor, flujo25Anios, R,
-  DIAS_MES_REF,
+  DIAS_MES_REF, DIAS_ANIO_REF, mesesPorPeriodo,
 } from './motor.js';
 import { generarNotas } from './notas.js';
 import { fechaEstudioEs, diferenciaRedondeada } from './util.js';
+
+// Año de calendario de referencia SIN bisiesto: la proyeccion se hace siempre con 365 dias
+// (generacion = kWp x horas-sol x 365), asi consumo y generacion anuales usan la misma base.
+const ANIO_NO_BISIESTO = 2027;
 
 export function construirResultado(input) {
   const {
@@ -17,7 +21,7 @@ export function construirResultado(input) {
     periodoDias, periodoKwh, dap, cargos, rateKw, btPct, fpBonusPct, recargoFpPct,
     moduloWp, cobertura, horasUtiles, costos, escalamientoPct,
     escalones, dapDomestica, cargoFijoDomestica,
-    leido, inmueble, aplicaIsr, tasaIsrPct, historialManual, fechaBaseVigencia,
+    leido, inmueble, aplicaIsr, tasaIsrPct, historialManual, fechaBaseVigencia, reciboDatos: reciboDatosManual,
   } = input;
 
   // Hallazgo real, reportado por el usuario 2026-11-18 ("este dato sigue saliendo
@@ -107,8 +111,7 @@ export function construirResultado(input) {
   // la seccion 7, que solo usa el historial). Diseño final: el historial, cuando existe, ES
   // la fuente completa (incluye el periodo actual si el recibo lo imprime asi); el periodo
   // facturado por separado solo se usa cuando NO hay ningun historial capturado.
-  const diasPorPeriodoHistorial = periodoDias > 0 ? periodoDias : (esDomestica ? DIAS_MES_REF * 2 : DIAS_MES_REF);
-  const historialOcr = (leido && leido.historial) ? leido.historial.map(h => h.kwh) : null;
+    const historialOcr = (leido && leido.historial) ? leido.historial.map(h => h.kwh) : null;
   const historialUsadoCrudo = (historialManual && historialManual.length) ? historialManual : historialOcr;
   // El ULTIMO periodo del historial (impreso en el recibo, o copiado a las casillas al
   // leerlo) es el MISMO periodo que se esta facturando ahora -- si se corrige "kWh del
@@ -149,15 +152,22 @@ export function construirResultado(input) {
   const historialUsado = (historialUsadoCrudo && historialUsadoCrudo.length)
     ? (debeReemplazarUltimoDeHistorial ? [...historialUsadoCrudo.slice(0, -1), periodoKwh] : historialUsadoCrudo)
     : historialUsadoCrudo;
-  const consumosMensuales = (historialUsado && historialUsado.length)
-    ? historialUsado.map(kwh => kwh / diasPorPeriodoHistorial * DIAS_MES_REF)
-    : [normalizarConsumoMensual(periodoKwh, periodoDias)];
+  // UNA sola cifra de consumo mensual de referencia para TODO el documento (auditoria ID 22,
+  // 2026-12): promedio de los periodos del historial dividido entre los meses que cubre cada
+  // periodo (1 = mensual, 2 = bimestral). Sin historial capturado se usa el unico periodo
+  // disponible (periodoKwh / meses del periodo) y los textos lo dicen asi -- nunca se afirma
+  // un "promedio de 12 periodos" que no existe. El consumo anual es exactamente 12 x esta cifra.
+  const mesesPeriodo = mesesPorPeriodo(periodoDias);
+  const hayHistorial = !!(historialUsado && historialUsado.length);
+  const consumosMensuales = hayHistorial
+    ? historialUsado.map(kwh => kwh / mesesPeriodo)
+    : [periodoKwh / mesesPeriodo];
   const consumoMensual = consumosMensuales.reduce((a, b) => a + b, 0) / consumosMensuales.length;
-  const dailyKwh = consumoMensual / DIAS_MES_REF;
-  const metodoGeneracion = `Horas-sol fijas (${horasUtiles} h/día, criterio del usuario, no oficial de CFE/PVGIS). ` +
-    (historialUsado && historialUsado.length
-      ? `Consumo mensual normalizado: promedio de ${consumosMensuales.length} período(s) de historial = ${consumoMensual.toFixed(2)} kWh/mes.`
-      : `Consumo mensual normalizado del período facturado actual (${periodoKwh} kWh en ${periodoDias} días, sin historial capturado) = ${consumoMensual.toFixed(2)} kWh/mes.`);
+  const dailyKwh = consumoMensual * 12 / DIAS_ANIO_REF;
+  const metodoGeneracion = `Horas-sol fijas (${horasUtiles} h/día, criterio del usuario, no oficial de CFE/PVGIS) × 365 días/año. ` +
+    (hayHistorial
+      ? `Consumo mensual de referencia: promedio de ${consumosMensuales.length} período(s) de historial = ${consumoMensual.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kWh/mes (una sola cifra para todo el documento).`
+      : `Consumo mensual de referencia: único período disponible (${periodoKwh} kWh en ${periodoDias} días, sin historial capturado; no es un promedio de 12 períodos) = ${consumoMensual.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kWh/mes.`);
   // Bug real encontrado probando con un PDF real (2026-11-01): esto decia "(capturados a
   // mano)" siempre que historialManual tuviera datos -- pero historialManual se llena
   // igual tanto si el usuario los tecleo como si el OCR/texto nativo del PDF los escribio
@@ -214,7 +224,14 @@ export function construirResultado(input) {
   const monthlyE = Array(12).fill(genMensual / kwp);
 
   const pres = presupuestar(n, kwp, moduloWp, costos);
-  const rows = flujoMensualAnual(invoice, dailyKwh, monthlyE, kwp, 1);
+  // Tabla mensual (auditoria ID 22, 2026-12): una sola tarifa variable derivada del recibo
+  // (meta.energyRate = componentes variables / kWh del periodo) aplicada a todos los meses;
+  // parte fija (Suministro + Distribucion + Capacidad) y DAP constantes por mes
+  // (diasMesEquivalente = periodoDias / meses del periodo); piso de pago aplicado a cada mes
+  // con paneles; sin reserva extra (la generacion ya es la produccion util declarada) y sin
+  // cargo/bonificacion por factor de potencia (mismo tratamiento que el piso).
+  const opcionesFlujo = { diasMesEquivalente: periodoDias / mesesPeriodo };
+  const rows = flujoMensualAnual(invoice, dailyKwh, monthlyE, kwp, 1, 0, 0.005, null, ANIO_NO_BISIESTO, opcionesFlujo);
   // Presentacion en bimestres (2026-11-22, "Presentacion en bimestres para recibos
   // bimestrales"; 2026-11-24 v2, "PDBT: deteccion POR TARIFA"): para el resto de
   // tarifas sigue detectado por el DATO (periodoDias de ESTE recibo), nunca por el
@@ -237,8 +254,12 @@ export function construirResultado(input) {
   const pctAhorro = annualbefore ? ahorroAnual / annualbefore : 0;
   const costoInv = costoInversor(pres.materiales);
   const flujo25 = flujo25Anios(pres.inversion, ahorroAnual, 0.10, 25, (escalamientoPct || 0) / 100, 0.01, 0.03, 0.005, costoInv);
-  const payback = ahorroAnual > 0 ? pres.inversion / ahorroAnual : null;
   const om1 = pres.inversion * 0.01;
+  // Payback con ahorro NETO (bruto - mantenimiento anual), auditoria ID 22 (2026-12):
+  // antes dividia entre el ahorro bruto y salia optimista (6.5 vs 6.9 años).
+  const ahorroNetoAnual = ahorroAnual - om1;
+  const payback = ahorroNetoAnual > 0 ? pres.inversion / ahorroNetoAnual : null;
+  const paybackBruto = ahorroAnual > 0 ? pres.inversion / ahorroAnual : null;
   // Antes: consumoMensual * 12 -- consumoMensual esta normalizado con DIAS_MES_REF=30.5
   // (30.5*12 = 366 dias exactos), mientras que `rows` (de donde salen annualbefore/
   // annualafter de arriba) usa los dias REALES del año calendario vigente (365 en años
@@ -261,13 +282,14 @@ export function construirResultado(input) {
   if (nVerificado > 0) {
     const kwpVerificado = R(nVerificado * moduloWp / 1000);
     const presV = presupuestar(nVerificado, kwpVerificado, moduloWp, costos);
-    const rowsV = flujoMensualAnual(invoice, dailyKwh, monthlyE, kwpVerificado, 1);
+    const rowsV = flujoMensualAnual(invoice, dailyKwh, monthlyE, kwpVerificado, 1, 0, 0.005, null, ANIO_NO_BISIESTO, opcionesFlujo);
     const annualafterV = Math.round(rowsV.reduce((s, x) => s + x.pagoConSolarEstimadoMxn, 0) * 100) / 100;
     const ahorroAnualV = Math.round((annualbefore - annualafterV) * 100) / 100;
     const pctAhorroV = annualbefore ? ahorroAnualV / annualbefore : 0;
     const costoInvV = costoInversor(presV.materiales);
     const flujo25V = flujo25Anios(presV.inversion, ahorroAnualV, 0.10, 25, (escalamientoPct || 0) / 100, 0.01, 0.03, 0.005, costoInvV);
-    const paybackV = ahorroAnualV > 0 ? presV.inversion / ahorroAnualV : null;
+    const ahorroNetoV = ahorroAnualV - presV.inversion * 0.01;
+    const paybackV = ahorroNetoV > 0 ? presV.inversion / ahorroNetoV : null;
     escenarioVerificado = {
       n: nVerificado, kwp: kwpVerificado, investment: presV.inversion,
       ahorroAnual: ahorroAnualV, om1: presV.inversion * 0.01, pctAhorro: pctAhorroV,
@@ -295,20 +317,45 @@ export function construirResultado(input) {
     // beneficio fiscal (auditoria 2026-11-06, hallazgo 4).
     const flujo25Isr = flujo25Anios(inversionNetaIsr, ahorroAnual, 0.10, 25, (escalamientoPct || 0) / 100, 0.01, 0.03, 0.005, costoInv, 13, pres.inversion);
     vanNetoIsr = flujo25Isr.van; tirNetoIsr = flujo25Isr.tir;
-    paybackNetoIsr = ahorroAnual > 0 ? inversionNetaIsr / ahorroAnual : null;
+    paybackNetoIsr = ahorroNetoAnual > 0 ? inversionNetaIsr / ahorroNetoAnual : null;
   }
 
+  // Datos del recibo para mostrar (auditoria ID 22, punto 9): lo capturado a mano en el
+  // formulario tiene prioridad sobre lo leido del PDF; lo que falta queda en null y el
+  // documento dice "no capturado" en vez de inventar un valor.
+  const rd = reciboDatosManual || {};
+  const num = v => (v === '' || v == null || !Number.isFinite(Number(v))) ? null : Number(v);
+  const reciboDatos = {
+    periodo: (rd.periodoTexto && String(rd.periodoTexto).trim()) || (leido && leido.periodo_label) || null,
+    demandaContratadaKw: num(rd.demandaContratadaKw) ?? (leido ? num(leido.demanda_contratada_kw) : null),
+    demandaMedidaKw: num(rd.demandaMedidaKw) ?? (leido ? num(leido.demanda_medida_kw) : null),
+    kvarh: num(rd.kvarh) ?? (leido ? num(leido.kvarh) : null),
+    factorPotenciaPct: num(rd.factorPotenciaPct) ?? (leido ? num(leido.factor_potencia_pct) : null),
+  };
+  // Facturacion del periodo = subtotal (todos los cargos: componentes + 2 % BT +/- factor de
+  // potencia) + IVA, SIN DAP. Fuente unica para portada, seccion 2 y seccion 3.
+  const facturacionPeriodo = R(facturaDetalle.subtotal + facturaDetalle.iva);
+  // Arrastre (adeudo anterior - pago anterior): NO es pago recurrente; se muestra aparte.
+  const adeudoAnt = leido ? num(leido.adeudo_anterior) : null;
+  const pagoAnt = leido ? num(leido.pago_anterior) : null;
+  const arrastre = (adeudoAnt != null && adeudoAnt > 0) ? R(adeudoAnt - (pagoAnt || 0)) : null;
+
   const r = {
+    facturacionPeriodo, reciboDatos, arrastre, hayHistorial, historialDelRecibo: historialVieneDelRecibo, mesesPorPeriodo: mesesPeriodo,
+    consumoMensualKwh: consumoMensual,
+    tarifaVariableKwh: esDomestica ? null : meta.energyRate,
+    parteFijaMensual: esDomestica ? null : R(meta.monthlyFixed * (periodoDias / mesesPeriodo)),
+    pisoMensual: rows.length ? rows[0].pisoMesMxn : null,
     titular: titular || 'Cliente', tituloRecibo: leido ? leido.titular : null, domicilio,
     noServicio, tarifa, fechaEstudio: fechaEstudioEs(fechaBase),
     periodoDias, periodoKwh, dap: esDomestica ? (dapDomestica || 0) : dap, cargos: cargosFinal, meta,
     btPct: btPct || 0, fpBonusPct: fpBonusPct || 0, recargoFpPct: recargoFpPct || 0, esDomestica: !!esDomestica,
     escalones: esDomestica ? escalones : null, cargoFijoDomestica: esDomestica ? (cargoFijoDomestica || 0) : null,
-    demandaContratadaKw: leido ? leido.demanda_contratada_kw : null,
+    demandaContratadaKw: reciboDatos.demandaContratadaKw,
     pagoRecurrentePeriodo, pisoPeriodo: piso, ahorroMaxPeriodo: ahorroMax, pctMaxPeriodo: pctMax, facturaDetalle,
     n, kwp, moduloWp, cobertura, horasUtiles, gen: genAnual, annualKwh, metodoGeneracion,
     investment: pres.inversion, ventaSinIva: pres.ventaSinIva, iva: pres.iva, acKw: pres.acKw,
-    payback, ahorroAnual, pctAhorro, om1, annualbefore, annualafter,
+    payback, paybackBruto, ahorroNetoAnual, ahorroAnual, pctAhorro, om1, annualbefore, annualafter,
     van: flujo25.van, tir: flujo25.tir, recuperacionAcumulada: flujo25.recuperacionAcumulada,
     flujo25Rows: flujo25.flujo, escalamientoTarifaPct: escalamientoPct,
     materiales: pres.materiales, rows, rowsPresentacion, esBimestral,

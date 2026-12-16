@@ -49,14 +49,20 @@ const consumoMensual = normalizarConsumoMensual(periodoKwh, periodoDias);
 const { n, kwp, genMensual, genAnual } = dimensionarHorasSol(consumoMensual, 605, 1.0, 4.5);
 cerca('n paneles', n, 28, 0);
 cerca('kwp', kwp, 16.94);
-cerca('gen_mensual', genMensual, 2325.02);
-cerca('gen_anual', genAnual, 27900.24);
+// Auditoria ID 22 (2026-12): la generacion ya NO usa 30.5 dias/mes (366 dias/año) sino 365:
+// kWp x horas-sol x 365 = 16.94 x 4.5 x 365 = 27,823.95 kWh/año, mensual = anual / 12.
+cerca('gen_mensual', genMensual, 2318.66);
+cerca('gen_anual', genAnual, 27823.95);
+cerca('gen_anual = kwp x h x 365', genAnual, kwp * 4.5 * 365, 0.01);
 
 // Bug real corregido el 2026-11-01: genAnual/kwp (produccion ANUAL por kWp) estaba
 // pasandose como si fuera la produccion MENSUAL por kWp -- inflaba 12x la produccion
 // de cada mes en flujoMensualAnual(), forzando neta=0 (piso) en todos los meses sin
 // importar el consumo real de ese mes. Ver resultado.js para el detalle completo.
-const monthlyE = Array(12).fill(genMensual / kwp);
+// Los valores de referencia de abajo (flujos/VAN/TIR) vienen del modelo Python original,
+// que producia 2325.02 kWh/mes (30.5 dias x 4.5 h x kWp): se conserva esa produccion
+// explicitamente para seguir comparando contra esa referencia externa.
+const monthlyE = Array(12).fill(2325.02 / kwp);
 const pres = presupuestar(n, kwp, 605, COSTOS_RESIDENCIAL);
 cerca('directo', pres.directo, 182238.96);
 cerca('venta_sin_iva', pres.ventaSinIva, 262424.11);

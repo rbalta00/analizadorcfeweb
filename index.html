@@ -526,6 +526,13 @@
           <label class="campo-usado-calculo" title="Se usa para calcular el sistema: es la base del consumo que dimensiona los paneles.">kWh del período<input id="periodoKwh" type="number" value="1000" min="0.01" step="0.01" /></label>
           <label class="campo-usado-calculo" title="Se usa para calcular el ahorro: se suma al pago, no baja con los paneles.">DAP (alumbrado público), por período<input id="dap" type="number" value="197" min="0" step="0.01" /></label>
         </div>
+        <div class="fila">
+          <label title="Solo informativo: se muestra en el estudio. Ej. 26 MAR 26 al 27 ABR 26.">Fechas del período facturado<input id="rcPeriodoTexto" type="text" placeholder="26 MAR 26 al 27 ABR 26" /></label>
+          <label title="Solo informativo: se muestra en el estudio.">Demanda contratada (kW)<input id="rcDemandaContratada" type="number" min="0" step="0.01" /></label>
+          <label title="Solo informativo: se muestra en el estudio (renglón KWMax del recibo).">Demanda medida (kW)<input id="rcDemandaMedida" type="number" min="0" step="0.01" /></label>
+          <label title="Solo informativo: se muestra en el estudio.">Energía reactiva (kVArh)<input id="rcKvarh" type="number" min="0" step="0.01" /></label>
+          <label title="Solo informativo: se muestra en el estudio.">Factor de potencia (%)<input id="rcFactorPotencia" type="number" min="0" max="100" step="0.01" /></label>
+        </div>
         <h4 class="campo-usado-calculo" title="Se usa para calcular el sistema: si se captura, el consumo mensual se promedia con estos datos reales en vez de extrapolar un solo período.">Historial de consumo (opcional, mejora la precisión del dimensionamiento)</h4>
         <p class="nota">Si tu recibo trae la gráfica/tabla de "Historial de consumo" (normalmente los últimos periodos
           facturados -- 12 meses si tu tarifa se factura mensual; si es PDBT y tu recibo se factura cada 2 meses,

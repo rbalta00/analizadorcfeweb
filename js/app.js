@@ -3541,7 +3541,7 @@ function leerInputCalculo() {
     const recargoFpPct = traeRecargoFp ? recargoFpMonto / (baseAprox + btMonto) : 0.0;
     input = { titular, domicilio, noServicio, tarifa, esDomestica: false, periodoDias, periodoKwh, dap, cargos,
       rateKw, btPct, fpBonusPct, recargoFpPct, moduloWp, cobertura, horasUtiles, costos, escalamientoPct, leido: ultimoLeido, inmueble,
-      aplicaIsr, tasaIsrPct, historialManual, fechaBaseVigencia };
+      aplicaIsr, tasaIsrPct, historialManual, fechaBaseVigencia, reciboDatos: leerFormularioRecibo().reciboDatos };
   } else {
     const periodoDias = Number($('d_periodoDias').value);
     const periodoKwh = Number($('d_periodoKwh').value);
@@ -5864,6 +5864,10 @@ $('btnVerificarPdf').addEventListener('click', async () => {
   const parametros = new URLSearchParams(location.search);
   const clienteParam = parametros.get('cliente');
   const proyectoParam = parametros.get('proyecto');
+  // Esta declaracion se perdio en el commit 7dcce60 (se agrego el comentario del modo
+  // zip pero no la constante): sin ella, abrir ?cliente=&proyecto=&descargar=pdf lanzaba
+  // ReferenceError y nunca generaba nada (visor del lote de 40, "Descargar PDF/Excel/ZIP").
+  const descargarParam = parametros.get('descargar');
   // &descargar=pdf|excel|zip (pedido explicito del usuario, 2026-11-20/24): se lee
   // ANTES del replaceState de abajo (que limpia toda la query string, incluido este
   // parametro) -- asi el valor sigue disponible en esta variable aunque la URL ya

@@ -16,7 +16,7 @@ import {
   notice, table, curve, groupedBarChart, horizontalBarChart, gauge, buildPdf, GREY,
   crearDoc, dibujarHeaderFooter,
 } from './pdfComponents.js';
-import { M, PCT, listaConceptos, agruparPresupuesto, FACTOR_CO2_KG_KWH, CO2_KG_POR_ARBOL_ANIO, EXPLICACION_TARIFA, cadenciaPeriodo } from './util.js';
+import { M, PCT, listaConceptos, agruparPresupuesto, FACTOR_CO2_KG_KWH, CO2_KG_POR_ARBOL_ANIO, EXPLICACION_TARIFA, cadenciaPeriodo, filasCriteriosModelo } from './util.js';
 import { BLOQUES_COTIZACION } from './bloques.js';
 import { COMERCIAL } from './comercial.js';
 import { dibujarSeccionGenerica, textoVisibleDe } from './propuestaDom.js';
@@ -96,20 +96,21 @@ function pagina01(doc, r, numero) {
   ]);
   y = spacer(y, 12);
   y = subX(doc, y, 'Qué se propone');
-  y = bodyX(doc, y, `Instalar un sistema conectado a red de ${r.n} paneles de ${r.moduloWp} W. Su producción ` +
-    `regional de referencia es de ${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh/año. Se ` +
+  y = bodyX(doc, y, `Instalar un sistema conectado a red de ${r.n} paneles de ${r.moduloWp} W. Su producción anual ` +
+    `estimada (horas-sol de ${r.horasUtiles} h/día, criterio del usuario) es de ${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh/año. Se ` +
     'plantea medición neta, sujeta a contratación y autorización.');
   y = subX(doc, y, 'Cuánto cuesta y en cuánto se paga solo');
   const recupTxt = r.payback ? `${r.payback.toFixed(1)} años` : 'un tiempo no calculable con el ahorro estimado actual';
   const flujoTxt = r.recuperacionAcumulada
-    ? ` (o ${r.recuperacionAcumulada.toFixed(1)} años si se cuenta el mantenimiento y el cambio de inversor)` : '';
+    ? ` (ya descontando el mantenimiento anual; con el escalamiento de tarifa del ${r.escalamientoTarifaPct || 0}% anual y el cambio de inversor proyectado en el flujo a 25 años, la recuperación acumulada sería de ${r.recuperacionAcumulada.toFixed(1)} años)`
+    : ' (ya descontando el mantenimiento anual)';
   const cad = cadenciaPeriodo(r.periodoDias, r.esBimestral);
   y = bodyX(doc, y, `El sistema completo cuesta ${M(r.investment)} (ya con IVA). Con el ahorro que generaría, ` +
     `esa inversión se recupera en aproximadamente ${recupTxt}${flujoTxt}. Después de ese tiempo, el ahorro de ` +
     `${cad.frase} es ganancia, no recuperación de lo invertido.`);
   y = bodyX(doc, y, `En el año de referencia se estima pasar de pagar ${M(r.annualbefore)} a ${M(r.annualafter)} ` +
     `al año. El promedio ${cad.adjetivo} sería ${M(r.annualafter / cad.periodosPorAnio)} en vez de ` +
-    `${M(r.annualbefore / cad.periodosPorAnio)} -- facturado ${cad.frase}, no cada mes, para este recibo. Son ` +
+    `${M(r.annualbefore / cad.periodosPorAnio)} (un pago ${cad.frase}, según la facturación de este recibo). Son ` +
     'promedios de un modelo, no pagos fijos.');
   y = spacer(y, 4);
   // Quitado por completo, pedido explicito del usuario 2026-11-18 (mismo cambio que
@@ -134,11 +135,19 @@ function pagina02(doc, r, numero) {
   y = spacer(y, 8);
   if (graficoIncluido(r, 'g02-datos-recibo')) {
     const filasRecibo = [['Período', `${r.periodoDias || '?'} días`], ['Consumo del período', r.periodoKwh ? `${r.periodoKwh.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh` : 'por confirmar']];
-    if (r.demandaContratadaKw) filasRecibo.push(['Demanda contratada', `${r.demandaContratadaKw.toFixed(0)} kW`]);
+    const rd = r.reciboDatos || {};
+    const nc = 'no capturado';
+    filasRecibo.splice(1, 0, ['Fechas del período facturado', rd.periodo || nc]);
+    if (!r.esDomestica) {
+      filasRecibo.push(['Demanda contratada', rd.demandaContratadaKw != null ? `${rd.demandaContratadaKw} kW` : nc]);
+      filasRecibo.push(['Demanda máxima medida', rd.demandaMedidaKw != null ? `${rd.demandaMedidaKw} kW` : nc]);
+      filasRecibo.push(['Energía reactiva (kVArh)', rd.kvarh != null ? `${rd.kvarh} kVArh` : nc]);
+      filasRecibo.push(['Factor de potencia', rd.factorPotenciaPct != null ? `${rd.factorPotenciaPct} %` : nc]);
+    }
     y = tablaF(doc, y, 'g02-datos-recibo-a', r, ['Dato verificado', 'Valor'], filasRecibo, { widths: [CONTENT_W * 0.45, CONTENT_W * 0.55] });
     y = spacer(y, 10);
     y = tablaF(doc, y, 'g02-datos-recibo-b', r, ['Total del recibo', 'Importe'], [
-      ['Servicio con IVA', M(r.pagoRecurrentePeriodo - (r.dap || 0))],
+      ['Servicio con IVA', M(r.facturacionPeriodo)],
       ['Alumbrado público (DAP)', M(r.dap || 0)],
       ['Pago recurrente del período', M(r.pagoRecurrentePeriodo)],
     ], { widths: [CONTENT_W * 0.6, CONTENT_W * 0.4] });
@@ -481,7 +490,7 @@ export function paginaComparativoVerificacion(doc, r, numero) {
 function pagina07(doc, r, numero) {
   let y = encabezado(doc, numero, 'Cuánta electricidad podría producir', r.titular);
   y = cardsRow(doc, y, [
-    [`${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`, 'Producción anual regional estimada'],
+    [`${r.gen.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`, 'Producción anual estimada (horas-sol, criterio del usuario)'],
     [`${(r.gen / r.kwp).toLocaleString('en-US', { maximumFractionDigits: 2 })}`, 'kWh por kWp al año de referencia'],
     [`${r.kwp.toFixed(2)} kWp`, 'Potencia nominal de cálculo'],
   ]);
@@ -501,7 +510,7 @@ function pagina07(doc, r, numero) {
     r.rowsPresentacion.map(x => [x.mes, `${x.generacionKwh.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`, `${x.consumoExtrapoladoKwh.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh`]),
     { widths: [CONTENT_W * 0.34, CONTENT_W * 0.33, CONTENT_W * 0.33], small: true });
   y = spacer(y, 8);
-  notice(doc, y, r.metodoGeneracion || 'Criterio preliminar de horas-sol fijas (4.5 h/día, 30.5 días/mes), no ' +
+  notice(doc, y, r.metodoGeneracion || 'Criterio preliminar de horas-sol fijas (4.5 h/día × 365 días/año, criterio del usuario), no ' +
     'una simulación con PVGIS ni datos de irradiancia reales del sitio. No hay simulación de sombras exactas ' +
     'del inmueble ni descuento de pérdidas de sistema.');
 }
@@ -543,10 +552,11 @@ function pagina09(doc, r, numero) {
   // que es un control distinto al toggle que se quita aqui.
   y = tablaF(doc, y, 'g09-criterios', r, ['Criterio', 'Aplicación'], [
     ['Compensación', 'Medición neta: lo que generan los paneles se resta directo de su consumo del mes, en vez de vendérselo a CFE aparte. Requiere contrato y medidor autorizados.'],
-    ['Energía aplicada', 'Cada mes se compara cuánto consumió contra cuánto generaron los paneles ese mismo mes, y se usa el MENOR de los dos (se reserva además un 1% de margen de seguridad).'],
+    ['Energía aplicada', 'Cada mes se compara cuánto consumió contra cuánto generaron los paneles ese mismo mes, y se usa el MENOR de los dos (no se reserva ningún margen adicional: la generación ya es la producción útil declarada).'],
     ['Excedentes entre meses', 'Si algún mes los paneles generan más de lo que consume, ese sobrante no se guarda para el siguiente mes ni se vende aparte.'],
-    [listaConceptos(r.meta.noReducibles), 'Se conserva su gasto de referencia proporcional a días, sin presupuestar ahorro adicional.'],
-    ['IVA y DAP', 'Se incluye IVA 16%. Se conserva el DAP observado en los pagos modelados.'],
+    [listaConceptos(r.meta.noReducibles), 'Se conserva su monto del recibo (el mismo cada mes), sin presupuestar ahorro adicional.'],
+    ...filasCriteriosModelo(r),
+    ['BT, factor de potencia, IVA y DAP', 'Se incluye el 2% de baja tensión cuando el recibo lo trae y el IVA 16%. El cargo o bonificación por factor de potencia no se proyecta (no se promete reducirlo ni se cuenta como ahorro). Se conserva el DAP observado cada mes.'],
   ], { widths: [CONTENT_W * 0.3, CONTENT_W * 0.7] });
   y = spacer(y, 8);
   notice(doc, y, 'Esta estimación no es una refacturación oficial de CFE ni una garantía mínima de ahorro.');
@@ -636,7 +646,7 @@ function pagina13(doc, r, numero) {
   // roi que secciones.js) -- texto corregido a BRUTO en vez de "neto" (auditoria
   // 2026-11-06, hallazgo 2), misma correccion aplicada en secciones.js.
   const filasInd = [
-    ['Recuperación simple', r.payback ? `${r.payback.toFixed(1)} años: inversión / ahorro BRUTO del primer año (antes de mantenimiento).` : 'Sin recuperación con el ahorro del primer año.'],
+    ['Recuperación simple', r.payback ? `${r.payback.toFixed(1)} años: inversión / ahorro NETO del primer año (ahorro de factura − mantenimiento de ${M(r.om1)}).` : 'Sin recuperación con el ahorro del primer año.'],
     ['Recuperación del flujo', r.recuperacionAcumulada ? `${r.recuperacionAcumulada.toFixed(1)} años, considerando degradación, mantenimiento creciente${reposicionAnio ? ` y reposición del inversor en el año ${reposicionAnio}.` : '.'}` : 'No se recupera dentro del horizonte de 25 años.'],
     ['ROI anual simple', `${PCT(roi)}: ahorro BRUTO del primer año (antes de mantenimiento) / inversión.`],
     ['TIR (tasa interna de retorno)', r.tir ? `${PCT(r.tir)} del flujo de 25 años: equivale a la ganancia anual de invertir ese dinero ahí en vez de en otra parte. No es una tasa garantizada.` : 'No calculable con un solo cambio de signo.'],
@@ -807,7 +817,7 @@ function pagina20(doc, r, numero) {
 function pagina21(doc, r, numero) {
   let y = encabezado(doc, numero, 'Fuentes y trazabilidad del cálculo', r.titular);
   y = bodyX(doc, y, `Documento principal: recibo CFE del servicio ${r.noServicio || 'por confirmar'}${r.periodoDias ? ', período ' + r.periodoDias + ' días' : ''}.`);
-  y = bodyX(doc, y, 'Producción: ' + (r.metodoGeneracion || 'criterio preliminar de horas-sol fijas (4.5 h/día, 30.5 días/mes), no PVGIS ni irradiancia real del sitio.'));
+  y = bodyX(doc, y, 'Producción: ' + (r.metodoGeneracion || 'criterio preliminar de horas-sol fijas (4.5 h/día × 365 días/año, criterio del usuario), no PVGIS ni irradiancia real del sitio.'));
   y = bodyX(doc, y, 'Marco tarifario: Acuerdo CNE 2026, apartados 3.1.2, 5.1, 5.2 y 5.5. sidof.segob.gob.mx/notas/docFuente/5783862');
   y = bodyX(doc, y, 'Compensación: metodología de medición neta del Anexo I de RES/142/2017 y contrato que corresponda al suministro.');
   y = bodyX(doc, y, 'DAP: Ley de Ingresos del municipio correspondiente para el ejercicio vigente; verificar artículo y porcentaje de estímulo aplicable.');

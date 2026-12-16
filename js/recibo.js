@@ -264,7 +264,8 @@ export function extraerCampos(texto, usoOcr = false) {
   // cualquier tarifa que no sea GDMTH (donde nunca deberian existir esas filas).
   const campos = {
     tarifa: null, no_servicio: null, no_medidor: null, multiplicador: null, titular: null, domicilio: null,
-    demanda_contratada_kw: null, periodo_dias: null, periodo_kwh: null, periodo_label: null,
+    demanda_contratada_kw: null, demanda_medida_kw: null, kvarh: null, factor_potencia_pct: null,
+    periodo_dias: null, periodo_kwh: null, periodo_label: null,
     periodo_fin_mes: null, periodo_fin_anio: null,
     suministro: null, distribucion: null, transmision: null, cenace: null, energia: null,
     capacidad: null, scnmem: null, dap: null, bt_monto: null, bonus_monto: null, recargo_fp_monto: null,
@@ -315,6 +316,13 @@ export function extraerCampos(texto, usoOcr = false) {
   if ((m = norm.match(/NO\.?\s*MEDIDOR\s*:\s*([A-Z0-9]+)/i))) campos.no_medidor = m[1];
   if ((m = norm.match(/MULTIPLICADOR\s*:?\s*(\d+)/i))) campos.multiplicador = Number(m[1]);
   if ((m = norm.match(/DEMANDA CONTRATADA kW\s*:?\s*(\d+)/i))) campos.demanda_contratada_kw = Number(m[1]);
+  // Datos de demanda/energia reactiva para mostrar en el estudio (auditoria ID 22, 2026-12).
+  // Mejor esfuerzo: si el recibo no los trae (o el texto viene mezclado) quedan en null y el
+  // documento dice "no capturado" -- nunca se inventan.
+  const numeroLeido = (txt) => { const v = Number(String(txt).replace(/,/g, '')); return Number.isFinite(v) ? v : null; };
+  if ((m = norm.match(/KWMax\s+([\d,]+(?:\.\d+)?)(?![\dA-Za-z])/i))) campos.demanda_medida_kw = numeroLeido(m[1]);
+  if ((m = norm.match(/\bkVArh\s+([\d,]+(?:\.\d+)?)(?![\dA-Za-z])/i))) campos.kvarh = numeroLeido(m[1]);
+  if ((m = norm.match(/Factor de potencia\s*%\s*(\d{2,3}(?:\.\d+)?)/i))) campos.factor_potencia_pct = numeroLeido(m[1]);
 
   m = norm.match(/PERIODO FACTURADO\s*:?\s*(\d{1,2})\s*([A-Z]{3})\s*(\d{2})\s*-\s*(\d{1,2})\s*([A-Z]{3})\s*(\d{2})/i);
   if (m && m[2].toUpperCase() in MESES && m[5].toUpperCase() in MESES) {
@@ -519,7 +527,7 @@ export function extraerCampos(texto, usoOcr = false) {
 
   campos.uso_ocr = usoOcr;
   const ignorar = new Set(['texto_crudo', 'uso_ocr', 'rate_kw_detectado', 'rate_kw_advertencia', 'rate_kw_via_ocr',
-    'bt_monto', 'bonus_monto', 'recargo_fp_monto', 'subtotal_resumen', 'iva_resumen', 'total_resumen', 'periodo_label',
+    'bt_monto', 'bonus_monto', 'recargo_fp_monto', 'demanda_medida_kw', 'kvarh', 'factor_potencia_pct', 'subtotal_resumen', 'iva_resumen', 'total_resumen', 'periodo_label',
     'periodo_fin_mes', 'periodo_fin_anio',
     'historial', 'historial_advertencia_huecos', 'reconciliacion_diff', 'reconciliacion_advertencia',
     'razon_social_cfdi', 'titular_domicilio_advertencia']);
