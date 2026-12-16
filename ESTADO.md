@@ -326,15 +326,25 @@ se reinventa una formula aqui, solo se traduce.
 - [ ] Conectar el texto editado de las 21 secciones tambien al PDF exportado de forma
       real (hoy solo hay un aviso de que no está conectado, ver arriba) -- pendiente
       real, requiere una revisión cuidadosa página por página de `propuesta.js`.
-- [ ] Autenticación del editor (`index.html`) -- agregado 2026-11-03 un
-      `middleware.js` (mismo patrón ya probado en `administradorinvitamx`, HTTP Basic
-      Auth vía variable de entorno `ADMIN_PASSWORD` en Vercel) que protege SOLO `/` y
-      `/index.html` -- `cliente.html` y todos los archivos compartidos (js/css/lib/
-      assets/manifest/service-worker) se dejan pasar siempre, sin login. **Mientras no
-      se configure `ADMIN_PASSWORD` en Vercel, no bloquea nada** (sigue público, igual
-      que hoy) -- pendiente que el usuario configure esa variable si quiere activarlo.
-      Antes de este cambio, cualquiera con la URL del deploy veía datos de clientes
-      reales sin ninguna restricción.
+- [x] Autenticación del editor (`index.html`) -- `middleware.js`. Primera versión
+      2026-11-03 con HTTP Basic Auth; **desde 2026-12-16 es una pantalla de acceso propia**
+      (`acceso.html`, ruta `/acceso`) porque el diálogo nativo no deja ver la contraseña
+      al teclearla (pedido de Isaac: "un ojito"). El campo de contraseña tiene botón de
+      ojito (oculto/visible). La validación es SIEMPRE en el servidor: `POST /api/login`
+      (lo atiende el propio `middleware.js`, no hay función aparte) compara usuario
+      `admin` (sin distinguir mayúsculas) + `ADMIN_PASSWORD` de Vercel; la contraseña
+      nunca está en el JS del cliente. Sesión: cookie `cfe_sesion` HttpOnly, Secure,
+      SameSite=Lax, 30 días, firmada con HMAC-SHA256 usando `ADMIN_PASSWORD` como llave
+      (cambiar `ADMIN_PASSWORD` cierra todas las sesiones). Sin cookie válida, `/` e
+      `/index.html` redirigen a `/acceso`. "Cerrar sesión" (botón discreto en la barra
+      superior) hace `POST /api/logout` y limpia del caché offline las copias del editor.
+      Sigue público TODO lo que ya lo era (`cliente.html`, `lote40.html`, `mislotes.html`,
+      vistas previas, js/css/lib/assets/manifest/service-worker). El service worker no
+      intercepta `/acceso` ni `/api/*`, y solo guarda respuestas 2xx (una redirección por
+      sesión vencida ya no pisa la copia offline del editor). Pruebas: `js/test_acceso.mjs`
+      (en `npm test`). **Mientras no exista `ADMIN_PASSWORD`, no bloquea nada.** Limitación:
+      no hay contador de intentos (el edge no guarda estado) -- solo una pausa de 0.7 s
+      por intento fallido.
 - [ ] Decidir si esto reemplaza a `app/` o conviven mientras se termina.
 - [x] **Publicado en Vercel, con backend compartido (Supabase)** -- pedido explicito
       del usuario: "que cualquier cliente pueda cargar sus datos, le mande un link...

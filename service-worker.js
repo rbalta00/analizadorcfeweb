@@ -3,7 +3,7 @@
 // en esta maquina -- ver web/ESTADO.md. Los datos (historial de cotizaciones) nunca
 // pasan por aqui, viven en localStorage del navegador, no en este cache.
 
-const CACHE_NOMBRE = "cfe-analizador-v157";
+const CACHE_NOMBRE = "cfe-analizador-v158";
 
 const ARCHIVOS_APP_SHELL = [
   "./",
@@ -85,6 +85,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  // Pantalla de acceso y endpoints de sesion (2026-12-16): NUNCA pasan por este cache --
+  // ni se sirven de el ni se guardan en el. Son del servidor (cookie de sesion) y una
+  // copia vieja de /acceso atraparia al usuario en una pantalla de login obsoleta.
+  const { pathname } = new URL(event.request.url);
+  if (pathname === "/acceso" || pathname === "/acceso.html" || pathname.startsWith("/api/")) return;
   event.respondWith(
     // "cache: no-store" en el fetch de red -- pedido explicito del usuario,
     // 2026-11-10: el boton "Actualizar" debe traer los cambios sin tener que cerrar y
@@ -97,8 +102,12 @@ self.addEventListener("fetch", (event) => {
     // (caches.put/caches.match de abajo) sigue siendo el respaldo offline de siempre.
     fetch(event.request, { cache: "no-store" })
       .then((respuestaRed) => {
-        const copia = respuestaRed.clone();
-        caches.open(CACHE_NOMBRE).then((cache) => cache.put(event.request, copia));
+        // Solo se guardan respuestas buenas (2xx): una redireccion a /acceso (sesion
+        // vencida) o un error NO deben pisar la copia buena del editor que sirve offline.
+        if (respuestaRed.ok) {
+          const copia = respuestaRed.clone();
+          caches.open(CACHE_NOMBRE).then((cache) => cache.put(event.request, copia));
+        }
         return respuestaRed;
       })
       .catch(() => caches.match(event.request).then((r) => r || caches.match("index.html")))

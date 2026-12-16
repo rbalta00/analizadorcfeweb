@@ -5605,6 +5605,34 @@ $('btnRefrescar').addEventListener('click', actualizarApp);
 // por separado.
 $('btnRefrescarAbajo').addEventListener('click', actualizarApp);
 
+// ---------------- Cerrar sesion (pantalla de acceso propia, 2026-12-16) ----------------
+// El servidor borra la cookie de sesion (POST /api/logout, ver middleware.js). Antes se
+// guarda el formulario abierto, igual que "Actualizar", y se quitan del cache offline
+// del service worker las copias del editor: si no, la PWA seguiria abriendo el editor
+// sin sesion estando sin internet. Si no hay internet no se puede cerrar la sesion en
+// el servidor -- se avisa en vez de aparentar que se cerro.
+$('btnCerrarSesion').addEventListener('click', async () => {
+  if (!confirm('¿Cerrar sesión en este dispositivo? Tus clientes y cotizaciones guardados no se borran; solo volverá a pedir la contraseña.')) return;
+  if (!$('pantallaCliente').hidden && clienteActual && proyectoActual) {
+    try { proyectoActual.formulario = leerFormulario(); guardarProyecto(clienteActual, proyectoActual); } catch (e) { /* no bloquea el cierre si falla */ }
+  }
+  try {
+    const r = await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+    if (!r.ok) throw new Error('logout ' + r.status);
+  } catch (e) {
+    alert('No se pudo cerrar la sesión (¿sin internet?). Inténtalo de nuevo cuando tengas conexión.');
+    return;
+  }
+  try {
+    for (const nombre of await caches.keys()) {
+      const c = await caches.open(nombre);
+      await Promise.all([c.delete('./'), c.delete('index.html')]);
+    }
+  } catch (e) { /* sin Cache API: nada que limpiar */ }
+  sessionStorage.removeItem(CLAVE_REANUDAR);
+  location.href = '/acceso';
+});
+
 // =====================================================================
 // Botones flotantes: subir al inicio / bajar al final de la página --
 // pedido explicito del usuario, 2026-11-12.

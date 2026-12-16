@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Acceso — Analizador FV CFE</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#164c3b" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    /* Solo lo propio de esta pantalla; colores/tipografia salen de css/styles.css. */
+    .acceso-caja { max-width: 420px; margin: 24px auto; }
+    .acceso-caja form { display: flex; flex-direction: column; gap: 14px; }
+    .acceso-caja label { flex: 0 0 auto; }
+    .acceso-clave { position: relative; display: flex; }
+    .acceso-clave input { flex: 1 1 auto; padding-right: 48px; min-width: 0; }
+    .acceso-ojito {
+      position: absolute; top: 0; right: 0; bottom: 0; width: 44px;
+      display: flex; align-items: center; justify-content: center;
+      background: none; border: none; color: var(--grey); cursor: pointer; border-radius: 0 6px 6px 0;
+    }
+    .acceso-ojito:hover, .acceso-ojito:focus-visible { color: var(--navy); }
+    @media (prefers-color-scheme: dark) { .acceso-ojito:hover, .acceso-ojito:focus-visible { color: #fff; } }
+    .acceso-ojito svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .acceso-error {
+      margin: 0; padding: 10px 12px; border-radius: 6px; font-size: 0.88rem; font-weight: 600;
+      color: #8a2b13; background: #fdeee8; border: 1px solid #f0c3b3;
+    }
+    @media (prefers-color-scheme: dark) { .acceso-error { color: #ffc9b8; background: #3a1f17; border-color: #6b3a2b; } }
+    .acceso-entrar {
+      background: var(--gold); color: #1a1f24; border: none; border-radius: 8px;
+      padding: 11px 14px; font-size: 1rem; font-weight: 700; cursor: pointer;
+    }
+    .acceso-entrar:disabled { opacity: 0.6; cursor: default; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Analizador de sistemas fotovoltaicos — CFE</h1>
+    <p class="subtitulo">GESTORIA Y PROYECTOS SOELRB · acceso restringido</p>
+  </header>
+
+  <main>
+    <section class="tarjeta acceso-caja">
+      <h2>Iniciar sesión</h2>
+      <!-- Sin JS el formulario tambien funciona: manda un POST normal a /api/login, que
+           responde con una redireccion (al editor, o de vuelta aqui con ?e=1). Con JS se
+           manda por fetch para mostrar el error sin recargar y sin perder lo tecleado. -->
+      <form id="formAcceso" method="post" action="/api/login">
+        <label>Usuario
+          <input id="usuario" name="usuario" type="text" value="admin" autocomplete="username"
+                 autocapitalize="none" autocorrect="off" spellcheck="false" required />
+        </label>
+        <label>Contraseña
+          <span class="acceso-clave">
+            <input id="clave" name="clave" type="password" autocomplete="current-password"
+                   autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus />
+            <button type="button" id="btnOjito" class="acceso-ojito" aria-label="Mostrar contraseña" aria-pressed="false" title="Mostrar contraseña">
+              <!-- ojo abierto: se ve cuando la contraseña esta OCULTA (clic = mostrar) -->
+              <svg id="icoMostrar" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+              <!-- ojo tachado: se ve cuando la contraseña esta VISIBLE (clic = ocultar) -->
+              <svg id="icoOcultar" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19C5 19 1 12 1 12a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.1 9.1 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
+          </span>
+        </label>
+        <p id="mensajeError" class="acceso-error" role="alert" hidden></p>
+        <button type="submit" id="btnEntrar" class="acceso-entrar">Entrar</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var form = document.getElementById('formAcceso');
+      var usuario = document.getElementById('usuario');
+      var clave = document.getElementById('clave');
+      var btnOjito = document.getElementById('btnOjito');
+      var icoMostrar = document.getElementById('icoMostrar');
+      var icoOcultar = document.getElementById('icoOcultar');
+      var btnEntrar = document.getElementById('btnEntrar');
+      var msg = document.getElementById('mensajeError');
+
+      function mostrarError(texto) { msg.textContent = texto; msg.hidden = false; }
+
+      // Redireccion de la version sin JS: /acceso?e=1 => credenciales incorrectas.
+      if (/[?&]e=1(&|$)/.test(location.search)) mostrarError('Usuario o contraseña incorrectos.');
+
+      // Ojito: alterna oculto/visible sin perder el cursor ni lo tecleado.
+      btnOjito.addEventListener('click', function () {
+        var visible = clave.type === 'password';
+        var ini = clave.selectionStart, fin = clave.selectionEnd;
+        clave.type = visible ? 'text' : 'password';
+        // SVG no tiene la propiedad .hidden (solo HTMLElement): se usa el atributo.
+        icoMostrar.toggleAttribute('hidden', visible);
+        icoOcultar.toggleAttribute('hidden', !visible);
+        var etiqueta = visible ? 'Ocultar contraseña' : 'Mostrar contraseña';
+        btnOjito.setAttribute('aria-label', etiqueta);
+        btnOjito.setAttribute('title', etiqueta);
+        btnOjito.setAttribute('aria-pressed', visible ? 'true' : 'false');
+        clave.focus();
+        try { clave.setSelectionRange(ini, fin); } catch (e) { /* algunos navegadores no lo permiten */ }
+      });
+
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        msg.hidden = true;
+        btnEntrar.disabled = true;
+        btnEntrar.textContent = 'Entrando…';
+        fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ usuario: usuario.value, clave: clave.value })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, datos: d }; });
+        }).then(function (res) {
+          if (res.status === 200 && res.datos.ok) { location.replace('/'); return; }
+          mostrarError(res.datos.error || 'No se pudo iniciar sesión. Inténtalo de nuevo.');
+          btnEntrar.disabled = false; btnEntrar.textContent = 'Entrar';
+          clave.focus();
+        }).catch(function () {
+          mostrarError('No se pudo conectar. Revisa tu internet e inténtalo de nuevo.');
+          btnEntrar.disabled = false; btnEntrar.textContent = 'Entrar';
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

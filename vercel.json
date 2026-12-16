@@ -1,4 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "cleanUrls": true
+  "cleanUrls": true,
+  "headers": [
+    { "source": "/acceso", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+    { "source": "/acceso.html", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }
+  ]
 }
