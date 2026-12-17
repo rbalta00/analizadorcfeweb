@@ -1112,3 +1112,5 @@ document.getElementById('btnRefrescarLote40').addEventListener('click', render);
 document.getElementById('btnExportarLote40Csv').addEventListener('click', exportarCsv);
 document.getElementById('btnDescargarZipLote40').addEventListener('click', descargarTodoEnZip);
 render();
+// Marca de "arranco" (red de seguridad en linea de la pagina, boton Reparar).
+window.__cfeArranco = true;

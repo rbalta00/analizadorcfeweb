@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Analizador FV CFE</title>
   <meta name="description" content="Analizador y diseñador de sistemas fotovoltaicos (industrial, comercial y residencial) para las tarifas de CFE -- de aquí también salen las cotizaciones. Gestoria y Proyectos SOELRB." />
+  <meta name="cfe-version" content="cfe-analizador-v160" />
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
   <meta name="theme-color" content="#164c3b" />
@@ -943,6 +944,73 @@
   <script src="lib/tesseract.min.js"></script>
   <script src="lib/jspdf.umd.min.js"></script>
   <script src="lib/exceljs.min.js"></script>
+  <!-- RED DE SEGURIDAD (2026-12-17): si el JS de esta pagina no llega a marcar "arranco"
+       en ~15 s, o un modulo no carga, aparece el boton "Reparar": desregistra el service
+       worker, borra SOLO las caches cfe-analizador-* y recarga. NO toca localStorage (ahi
+       viven clientes y cotizaciones). Es script en linea a proposito: no depende de ningun
+       archivo que pudiera estar roto. Copia identica en index.html, lote40.html y
+       mislotes.html (js/test_serviceWorker.mjs lo verifica). -->
+  <script id="redSeguridadCfe">
+  (function () {
+    var mostrada = false;
+    var RE_IMPORT = /dynamically imported module|Importing a module script failed|Failed to fetch dynamically|does not provide an export|Failed to load module script|error loading dynamically/i;
+    function reparar(boton) {
+      boton.disabled = true;
+      boton.textContent = 'Reparando…';
+      var tareas = [];
+      try {
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+          tareas.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
+            return Promise.all(rs.map(function (r) { return r.unregister(); }));
+          }));
+        }
+        if (window.caches) {
+          tareas.push(caches.keys().then(function (ns) {
+            return Promise.all(ns.filter(function (n) { return n.indexOf('cfe-analizador-') === 0; })
+              .map(function (n) { return caches['delete'](n); }));
+          }));
+        }
+      } catch (e) { /* se recarga de todos modos */ }
+      Promise.all(tareas.map(function (t) { return t['catch'](function () {}); }))
+        .then(function () { location.reload(); });
+    }
+    function mostrar() {
+      if (mostrada || !document.body) return;
+      mostrada = true;
+      var caja = document.createElement('div');
+      caja.setAttribute('role', 'alert');
+      caja.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#fff7e0;color:#4a3b00;' +
+        'border-top:3px solid #e0a800;padding:14px 16px;font:15px/1.4 system-ui,sans-serif;display:flex;gap:12px;' +
+        'align-items:center;flex-wrap:wrap;justify-content:center;text-align:center';
+      var texto = document.createElement('span');
+      texto.textContent = 'La app no terminó de cargar. Toca «Reparar» (no borra tus clientes ni cotizaciones).';
+      var boton = document.createElement('button');
+      boton.type = 'button';
+      boton.id = 'btnRepararCfe';
+      boton.textContent = 'Reparar';
+      boton.style.cssText = 'font:inherit;font-weight:600;padding:8px 18px;border:0;border-radius:8px;background:#164c3b;color:#fff;cursor:pointer';
+      boton.addEventListener('click', function () { reparar(boton); });
+      caja.appendChild(texto);
+      caja.appendChild(boton);
+      document.body.appendChild(caja);
+    }
+    function siNoArranco() { if (!window.__cfeArranco) mostrar(); }
+    // Error de carga de un <script> (404, red, tipo MIME) o excepcion antes de arrancar.
+    window.addEventListener('error', function (ev) {
+      var t = ev.target;
+      if (t && t.tagName === 'SCRIPT') { siNoArranco(); return; }
+      if (!window.__cfeArranco) mostrar();
+      else if (ev.message && RE_IMPORT.test(ev.message)) mostrar();
+    }, true);
+    // import() dinamico que falla (aun ya arrancada la app, ej. al abrir una vista).
+    window.addEventListener('unhandledrejection', function (ev) {
+      var r = ev.reason;
+      var msg = (r && (r.message || String(r))) || '';
+      if (RE_IMPORT.test(msg)) mostrar();
+    });
+    setTimeout(siNoArranco, 15000);
+  })();
+  </script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

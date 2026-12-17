@@ -361,3 +361,5 @@ const params = new URLSearchParams(location.search);
 const loteParam = params.get('lote');
 if (loteParam && obtenerLotePropio(loteParam)) renderDetalleLote(loteParam);
 else renderListaLotes();
+// Marca de "arranco" (red de seguridad en linea de la pagina, boton Reparar).
+window.__cfeArranco = true;

@@ -5592,10 +5592,30 @@ async function actualizarApp() {
     try { proyectoActual.formulario = leerFormulario(); guardarProyecto(clienteActual, proyectoActual); } catch (e) { /* no bloquea la recarga si falla */ }
   }
   guardarPantallaParaReanudar();
+  // 2026-12-17: ahora los archivos salen del cache de la version activa del service
+  // worker, asi que recargar SIN esperar a que la version nueva termine de instalarse y
+  // activarse volveria a abrir la version vieja. Se espera (maximo 10 s) a que el nuevo
+  // service worker quede activo y entonces se recarga.
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) await reg.update();
-  } catch (e) { /* no bloquea la recarga si falla */ }
+    if (reg) {
+      await reg.update();
+      const nuevo = reg.installing || reg.waiting;
+      if (nuevo && nuevo.state !== 'activated') {
+        await new Promise((resolver) => {
+          const limite = setTimeout(resolver, 10000);
+          nuevo.addEventListener('statechange', () => {
+            if (nuevo.state === 'activated' || nuevo.state === 'redundant') { clearTimeout(limite); resolver(); }
+          });
+        });
+      }
+    }
+  } catch (e) {
+    // La version nueva no se pudo bajar completa (red mala): se sigue con la actual, que
+    // es un juego completo y coherente -- pero se avisa, para no aparentar que se actualizo.
+    alert('No se pudo bajar la versión nueva (¿conexión débil?). Se queda la versión actual; intenta "Actualizar" de nuevo en un momento.');
+    return;
+  }
   location.reload();
 }
 $('btnRefrescar').addEventListener('click', actualizarApp);
@@ -5965,3 +5985,6 @@ $('btnVerificarPdf').addEventListener('click', async () => {
   fijarTitulo('Clientes');
   marcarNavPaginaActiva('pantallaClientes'); // la pantalla Clientes ya es la visible por defecto en el HTML -- nunca pasa por mostrarPantallaClientes() en este arranque
 })();
+// Marca de "arranco" para la red de seguridad de index.html (boton Reparar): llegar aqui
+// significa que todos los modulos cargaron y el arranque corrio sin lanzar excepciones.
+window.__cfeArranco = true;

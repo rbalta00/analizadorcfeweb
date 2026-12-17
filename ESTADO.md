@@ -1204,3 +1204,38 @@ directo con file://.
 npm test
 ```
 (desde la raiz del repo; no hay carpeta `web/`)
+
+---
+
+## 2026-12-17 — Corrección de fondo del service worker (archivos de versiones mezcladas)
+
+**Síntoma**: tras desplegar v157 → v158, la ventana «Lote de 40» quedaba en blanco en la PC
+de Isaac: el SW viejo pedía cada archivo a la red y, si UNO fallaba, lo rellenaba con la
+copia vieja de ese archivo → `lote40Vista.js` nuevo + `util.js` viejo = módulos incompatibles.
+
+**Qué cambió** (detalle en los comentarios de `service-worker.js`):
+1. Cada versión del SW es un juego **completo y coherente**: `install` baja los ~60 archivos
+   (con 3 reintentos, 6 en paralelo, sin tocar el cache HTTP) a un cache propio y solo lo
+   abre/guarda si bajaron todos; si uno falla, sigue la versión anterior entera. Los archivos
+   salen SIEMPRE del cache de la versión activa. Solo la página principal (`/`) va red-primero
+   con límite de 4 s.
+2. `index.html` de respaldo **solo** para navegaciones (`mode === 'navigate'`).
+3. Solo se guarda lo que es `ok` y del mismo dominio; Supabase/CDN no se interceptan; `/acceso`
+   y `/api/*` siguen sin pasar por el SW (conservado de v158).
+4. Si la red sirve una página principal de una versión MÁS NUEVA que el SW (`<meta
+   name="cfe-version">`), se abre la copia coherente de la versión instalada y se pide
+   actualizar el SW (no se mezcla HTML nuevo con JS viejo).
+5. `js/supabase.js`: `AbortSignal.timeout` — 10 s en llamadas a la base/Storage, **60 s** en
+   subidas de archivos (decisión mía: fotos/PDF de recibos desde el celular pueden pasar de 10 s).
+6. Red de seguridad en línea en `index.html`, `lote40.html` y `mislotes.html`: si la página no
+   marca `window.__cfeArranco` en ~15 s, o falla un módulo (carga estática o `import()`),
+   aparece **«Reparar»**: desregistra el SW, borra solo las caches `cfe-analizador-*` y recarga.
+   NO toca localStorage.
+7. «Actualizar» ahora espera (máx. 10 s) a que el SW nuevo quede activo antes de recargar; si
+   no se pudo bajar la versión nueva, avisa en vez de aparentar que actualizó.
+
+**⚠ FLUJO DE DESPLIEGUE NUEVO**: como los archivos salen del cache de la versión, un cambio solo
+llega a los usuarios si cambia `CACHE_NOMBRE`. Se hace con **`npm run sellar`** (sube vNNN,
+la HUELLA y el `<meta cfe-version>`) antes de commitear; **`npm test` falla si se olvidó**.
+Probar en Chromium real: `node scripts/probar_sw_navegador.mjs` (S1 reproduce el fallo
+original; S2–S7 verifican la corrección). Cache: v158 → v160.

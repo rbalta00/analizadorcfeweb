@@ -10,6 +10,33 @@ export const SUPABASE_ANON_KEY = 'sb_publishable_6vWVxCZKR80VfK4tabqtcg_MXWqnJFA
 const BASE = `${SUPABASE_URL}/rest/v1`;
 const HEADERS_BASE = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
 
+// Tiempos limite (2026-12-17): sin ellos, una red que no contesta dejaba los botones de
+// nube en "Subiendo…" / "Trayendo…" para siempre. 10 s para las llamadas a la base y a
+// Storage de poco volumen; las SUBIDAS de archivos (fotos/PDF de recibos, varios MB desde
+// el celular) tienen mas margen para no cortar subidas que si iban avanzando.
+export const LIMITE_SUPABASE_MS = 10000;
+export const LIMITE_SUBIDA_MS = 60000;
+
+function senalConLimite(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+  const control = new AbortController(); // navegadores sin AbortSignal.timeout
+  setTimeout(() => control.abort(new DOMException('timeout', 'TimeoutError')), ms);
+  return control.signal;
+}
+
+// fetch con limite de tiempo y mensaje en espanol cuando se agota (en vez de "The
+// operation was aborted due to timeout").
+async function pedir(url, opciones = {}, ms = LIMITE_SUPABASE_MS) {
+  try {
+    return await fetch(url, { ...opciones, signal: senalConLimite(ms) });
+  } catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+      throw new Error(`La nube no respondió en ${Math.round(ms / 1000)} s -- revisa tu conexión e inténtalo de nuevo.`);
+    }
+    throw e;
+  }
+}
+
 async function manejarRespuesta(resp) {
   if (!resp.ok) {
     const texto = await resp.text().catch(() => '');
@@ -20,7 +47,7 @@ async function manejarRespuesta(resp) {
 }
 
 export async function supabaseInsertar(tabla, fila) {
-  const resp = await fetch(`${BASE}/${tabla}`, {
+  const resp = await pedir(`${BASE}/${tabla}`, {
     method: 'POST',
     headers: { ...HEADERS_BASE, 'Content-Type': 'application/json', Prefer: 'return=representation' },
     body: JSON.stringify(fila),
@@ -31,12 +58,12 @@ export async function supabaseInsertar(tabla, fila) {
 
 // supabaseListar('envios_cliente', 'estado=eq.pendiente&order=creado_en.desc')
 export async function supabaseListar(tabla, query = '') {
-  const resp = await fetch(`${BASE}/${tabla}?${query}`, { headers: HEADERS_BASE });
+  const resp = await pedir(`${BASE}/${tabla}?${query}`, { headers: HEADERS_BASE });
   return (await manejarRespuesta(resp)) || [];
 }
 
 export async function supabaseActualizar(tabla, id, cambios) {
-  const resp = await fetch(`${BASE}/${tabla}?id=eq.${encodeURIComponent(id)}`, {
+  const resp = await pedir(`${BASE}/${tabla}?id=eq.${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { ...HEADERS_BASE, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify(cambios),
@@ -45,7 +72,7 @@ export async function supabaseActualizar(tabla, id, cambios) {
 }
 
 export async function supabaseEliminar(tabla, id) {
-  const resp = await fetch(`${BASE}/${tabla}?id=eq.${encodeURIComponent(id)}`, {
+  const resp = await pedir(`${BASE}/${tabla}?id=eq.${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: HEADERS_BASE,
   });
@@ -56,7 +83,7 @@ export async function supabaseEliminar(tabla, id) {
 // (ej. vista_compartida, llave "token"). `filtro` es un query string de PostgREST tal
 // cual (ej. "token=eq.abc123").
 export async function supabaseActualizarPorFiltro(tabla, filtro, cambios) {
-  const resp = await fetch(`${BASE}/${tabla}?${filtro}`, {
+  const resp = await pedir(`${BASE}/${tabla}?${filtro}`, {
     method: 'PATCH',
     headers: { ...HEADERS_BASE, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify(cambios),
@@ -65,7 +92,7 @@ export async function supabaseActualizarPorFiltro(tabla, filtro, cambios) {
 }
 
 export async function supabaseEliminarPorFiltro(tabla, filtro) {
-  const resp = await fetch(`${BASE}/${tabla}?${filtro}`, {
+  const resp = await pedir(`${BASE}/${tabla}?${filtro}`, {
     method: 'DELETE',
     headers: HEADERS_BASE,
   });
@@ -77,7 +104,7 @@ export async function supabaseEliminarPorFiltro(tabla, filtro) {
 // vista previa compartida para "empujar el estado mas reciente" sin tener que saber
 // de antemano si ya existe la fila.
 export async function supabaseUpsertar(tabla, fila, onConflict) {
-  const resp = await fetch(`${BASE}/${tabla}?on_conflict=${encodeURIComponent(onConflict)}`, {
+  const resp = await pedir(`${BASE}/${tabla}?on_conflict=${encodeURIComponent(onConflict)}`, {
     method: 'POST',
     headers: { ...HEADERS_BASE, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=representation' },
     body: JSON.stringify(fila),
@@ -97,11 +124,11 @@ function nombreSeguro(nombre) {
 
 export async function supabaseSubirArchivo(carpeta, file) {
   const ruta = `${carpeta}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${nombreSeguro(file.name)}`;
-  const resp = await fetch(`${SUPABASE_URL}/storage/v1/object/recibos/${ruta}`, {
+  const resp = await pedir(`${SUPABASE_URL}/storage/v1/object/recibos/${ruta}`, {
     method: 'POST',
     headers: { ...HEADERS_BASE, 'Content-Type': file.type || 'application/octet-stream' },
     body: file,
-  });
+  }, LIMITE_SUBIDA_MS);
   if (!resp.ok) {
     const texto = await resp.text().catch(() => '');
     throw new Error(`No se pudo subir "${file.name}" (${resp.status}): ${texto || resp.statusText}`);
@@ -115,7 +142,7 @@ export async function supabaseSubirArchivo(carpeta, file) {
 }
 
 export async function supabaseEliminarArchivo(ruta) {
-  const resp = await fetch(`${SUPABASE_URL}/storage/v1/object/recibos/${ruta}`, {
+  const resp = await pedir(`${SUPABASE_URL}/storage/v1/object/recibos/${ruta}`, {
     method: 'DELETE',
     headers: HEADERS_BASE,
   });
@@ -132,7 +159,7 @@ export async function supabaseEliminarArchivo(ruta) {
 // verificaciones, las 3 que usa supabaseSubirArchivo en este proyecto) en vez de una
 // sola vez con prefix vacio.
 export async function supabaseListarArchivos(carpeta) {
-  const resp = await fetch(`${SUPABASE_URL}/storage/v1/object/list/recibos`, {
+  const resp = await pedir(`${SUPABASE_URL}/storage/v1/object/list/recibos`, {
     method: 'POST',
     headers: { ...HEADERS_BASE, 'Content-Type': 'application/json' },
     body: JSON.stringify({ prefix: carpeta, limit: 1000, sortBy: { column: 'created_at', order: 'desc' } }),
