@@ -192,13 +192,21 @@ function leerHistorialConsumo(textoNorm) {
 // factura/cierra ese periodo). La tabla imprime del mas reciente al mas viejo -- se invierte
 // para quedar cronologico, igual que espera el resto del codigo (formularioRecibo.js hace
 // historial.slice(-n) para tomar los ultimos N = los mas recientes).
+// `monto` (el primer importe de los dos que imprime cada renglon, ej. "$23,615.00
+// $23,615.00") se captura ademas del kWh -- hallazgo real 2026-12-17 (Paseo Bravo):
+// un bimestre con consumo anormalmente bajo (3,306 kWh contra un promedio de ~5,635)
+// infla la tarifa $/kWh implicita de ESE periodo (cargos reales / kWh anormalmente
+// bajo), y esa tarifa inflada se usaba para proyectar el año completo sobre el
+// consumo PROMEDIO (mas alto) -- resultado.js usa este monto real, cuando el periodo
+// actual se desvia mucho del historial, para calibrar la tarifa de proyeccion contra
+// lo que el cliente ya pago de verdad en vez de extrapolar un periodo atipico.
 function leerHistorialConsumoPorRango(textoNorm) {
-  const re = /del\s+\d{1,2}\s+[A-Z]{3}\s+\d{2}\s+al\s+\d{1,2}\s+([A-Z]{3})\s+(\d{2})\s+([\d,]+)/g;
+  const re = /del\s+\d{1,2}\s+[A-Z]{3}\s+\d{2}\s+al\s+\d{1,2}\s+([A-Z]{3})\s+(\d{2})\s+([\d,]+)(?:\s+\$?([\d,]+\.\d{2}))?/g;
   const filas = [];
   for (const m of textoNorm.matchAll(re)) {
-    const mesTxt = m[1].toUpperCase(), anioTxt = m[2], kwhTxt = m[3];
+    const mesTxt = m[1].toUpperCase(), anioTxt = m[2], kwhTxt = m[3], montoTxt = m[4];
     if (!(mesTxt in MESES)) continue;
-    filas.push({ mes: mesTxt, anio: Number(anioTxt), kwh: num(kwhTxt) });
+    filas.push({ mes: mesTxt, anio: Number(anioTxt), kwh: num(kwhTxt), monto: montoTxt ? num(montoTxt) : null });
   }
   return filas.length ? filas.reverse() : null;
 }

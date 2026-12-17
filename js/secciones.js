@@ -1156,6 +1156,22 @@ function s01(r, _leido, onToggle) {
   art.append(parrafoCalculado('p', null, `En el año de referencia se estima pasar de pagar ${M(r.annualbefore)} a ${M(r.annualafter)} al año. ` +
     `El promedio ${cad.adjetivo} sería ${M(r.annualafter / cad.periodosPorAnio)} en vez de ${M(r.annualbefore / cad.periodosPorAnio)} ` +
     `(un pago ${cad.frase}, según la facturación de este recibo). Son promedios de un modelo, no pagos fijos.`));
+  // Aviso de transparencia cuando resultado.js calibro la tarifa de proyeccion contra
+  // bimestres ya pagados (ver "Calibracion de la tarifa de PROYECCION..." en
+  // resultado.js) -- hallazgo real 2026-12-17 (Paseo Bravo). El cliente/revisor debe
+  // saber que "pagar antes" no sale solo de este recibo, sino calibrado contra su
+  // propio historial, porque este recibo en particular fue un periodo de consumo
+  // atipico (mucho mas bajo que su promedio).
+  if (r.calibracionProyeccion && r.calibracionProyeccion.activa) {
+    const cp = r.calibracionProyeccion;
+    art.append(parrafoCalculado('p', null,
+      `⚠️ Este recibo facturó ${cp.periodoKwh.toLocaleString('en-US')} kWh, muy por debajo del promedio real de ` +
+      `${cp.kwhPromedioBimestral.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh ${cad.adjetivo} de este mismo servicio -- ` +
+      `con ese consumo tan bajo, la tarifa $/kWh que implica este recibo (${M(cp.tasaOriginal)}) sale anormalmente alta. ` +
+      `Para no sobreestimar "lo que pagaría sin paneles", el modelo ajustó la tarifa a ${M(cp.tasaCalibrada)}/kWh -- la que reproduce, ` +
+      `con los mismos cargos fijos y porcentajes de este recibo, el promedio real ya pagado en los últimos ` +
+      `${cp.periodosUsados} ${cad.adjetivo === 'bimestral' ? 'bimestres' : 'períodos'} (${M(cp.promedioHistoricoMonto)} ${cad.adjetivo}, impreso en el propio historial del recibo).`));
+  }
   // Id FIJO (mismo motivo que s5-historial-intro/s2-aviso-nombre) -- los 2 parrafos de
   // arriba dejaron de consumir siguienteTextoId() al pasar a parrafoCalculado() en
   // esta misma sesion, asi que este aviso (antes el 3er/4to parrafo editable de la

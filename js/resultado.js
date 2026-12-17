@@ -220,6 +220,62 @@ export function construirResultado(input) {
   // sin importar que tan grande fuera ese consumo. Esto afectaba generacionKwh (tabla/
   // grafica de la seccion 7), y tambien ahorroAnual/pctAhorro/payback/VAN/TIR (todos
   // derivados de sumar rows, que a su vez dependia de esa produccion mensual inflada).
+  // Calibracion de la tarifa de PROYECCION contra bimestres YA PAGADOS, cuando el
+  // periodo que se esta leyendo es un atipico de consumo -- hallazgo real 2026-12-17
+  // (Paseo Bravo, PDBT): el periodo facturado trajo solo 3,306 kWh contra un promedio
+  // de ~5,635 kWh/bimestre en su propio historial. meta.energyRate (cargos reducibles
+  // de ESE periodo / kWh de ESE periodo) sale entonces ~47% mas alta que lo que el
+  // mismo historial implica -- y esa tarifa inflada se aplicaba sobre el consumo
+  // PROMEDIO (mas alto) para proyectar el año, dando un "pago anual sin paneles" muy
+  // por encima de lo que el cliente paga de verdad (confirmado sumando los 6 bimestres
+  // reales mas recientes de su propio recibo: $145,504.00/año contra los >$218,000 que
+  // salia antes de este fix). SOLO se activa cuando hay al menos 3 periodos de
+  // historial con su monto real capturado (leerHistorialConsumoPorRango, recibo.js) Y
+  // el periodo actual se desvia >33% del promedio de consumo del historial -- un
+  // historial normal, sin ese desvio, nunca toca esto. La tarifa de ESTE periodo
+  // (pagoRecurrentePeriodo/piso, lo que el cliente YA pago) nunca se toca -- solo la
+  // version usada para `rows`/`rowsV` (la proyeccion a futuro) cambia, via una copia
+  // calibrada de `cargos` que reproduce, con algebra simple y sin inventar ningun
+  // numero, el monto PROMEDIO real ya facturado para un bimestre de consumo tipico.
+  let invoiceProyeccion = invoice;
+  let calibracionProyeccion = null;
+  if (!esDomestica && leido && Array.isArray(leido.historial) && hayHistorial) {
+    const historialConMonto = leido.historial.filter(h => Number.isFinite(h.monto) && h.monto > 0);
+    const kwhPromedioBimestral = consumoMensual * mesesPeriodo;
+    const desviacion = kwhPromedioBimestral > 0 ? periodoKwh / kwhPromedioBimestral : 1;
+    if (historialConMonto.length >= 3 && (desviacion < 0.67 || desviacion > 1.5)) {
+      const promedioHistoricoMonto = R(historialConMonto.reduce((s, h) => s + h.monto, 0) / historialConMonto.length);
+      // Mismo despeje que construirInvoice()/invoice(), de atras para adelante: de un
+      // TOTAL real conocido (el promedio ya pagado) a la tarifa $/kWh que lo produce,
+      // manteniendo iguales el resto de los parametros reales de ESTE recibo (DAP, %
+      // de baja tension, bonificacion/recargo por factor de potencia, IVA) -- son
+      // estructurales, no cambian por el nivel de consumo de un bimestre en particular.
+      const ivaPctUsado = 0.16;
+      const preCalibrado = (promedioHistoricoMonto - dap) / (1 + ivaPctUsado);
+      const baseCalibrado = preCalibrado / ((1 + (btPct || 0)) * (1 - (fpBonusPct || 0) + (recargoFpPct || 0)));
+      const rateCalibrado = (baseCalibrado - meta.noReducible) / kwhPromedioBimestral;
+      // Solo se usa si sale un numero valido Y mas bajo que la tarifa del periodo leido
+      // -- este fix corrige especificamente el caso "periodo con consumo anormalmente
+      // BAJO infla la tarifa", nunca el caso contrario (eso seria una situacion
+      // distinta, no confirmada todavia con ningun caso real).
+      if (Number.isFinite(rateCalibrado) && rateCalibrado > 0 && rateCalibrado < meta.energyRate) {
+        const factor = rateCalibrado / meta.energyRate;
+        const cargosCalibrados = { ...cargos };
+        for (const k of meta.reducibles) if (k in cargosCalibrados) cargosCalibrados[k] = R(cargosCalibrados[k] * factor);
+        const construidoCalibrado = construirInvoice(tarifa, periodoDias, periodoKwh, cargosCalibrados, rateKw, dap, btPct, fpBonusPct, recargoFpPct || 0);
+        invoiceProyeccion = construidoCalibrado.invoice;
+        calibracionProyeccion = {
+          activa: true,
+          periodosUsados: historialConMonto.length,
+          promedioHistoricoMonto,
+          tasaOriginal: meta.energyRate,
+          tasaCalibrada: rateCalibrado,
+          periodoKwh, kwhPromedioBimestral,
+        };
+      }
+    }
+  }
+
   const { n, kwp, genAnual, genMensual } = dimensionarHorasSol(consumoMensual, moduloWp, cobertura, horasUtiles);
   const monthlyE = Array(12).fill(genMensual / kwp);
 
@@ -231,7 +287,7 @@ export function construirResultado(input) {
   // con paneles; sin reserva extra (la generacion ya es la produccion util declarada) y sin
   // cargo/bonificacion por factor de potencia (mismo tratamiento que el piso).
   const opcionesFlujo = { diasMesEquivalente: periodoDias / mesesPeriodo };
-  const rows = flujoMensualAnual(invoice, dailyKwh, monthlyE, kwp, 1, 0, 0.005, null, ANIO_NO_BISIESTO, opcionesFlujo);
+  const rows = flujoMensualAnual(invoiceProyeccion, dailyKwh, monthlyE, kwp, 1, 0, 0.005, null, ANIO_NO_BISIESTO, opcionesFlujo);
   // Presentacion en bimestres (2026-11-22, "Presentacion en bimestres para recibos
   // bimestrales"; 2026-11-24 v2, "PDBT: deteccion POR TARIFA"): para el resto de
   // tarifas sigue detectado por el DATO (periodoDias de ESTE recibo), nunca por el
@@ -282,7 +338,7 @@ export function construirResultado(input) {
   if (nVerificado > 0) {
     const kwpVerificado = R(nVerificado * moduloWp / 1000);
     const presV = presupuestar(nVerificado, kwpVerificado, moduloWp, costos);
-    const rowsV = flujoMensualAnual(invoice, dailyKwh, monthlyE, kwpVerificado, 1, 0, 0.005, null, ANIO_NO_BISIESTO, opcionesFlujo);
+    const rowsV = flujoMensualAnual(invoiceProyeccion, dailyKwh, monthlyE, kwpVerificado, 1, 0, 0.005, null, ANIO_NO_BISIESTO, opcionesFlujo);
     const annualafterV = Math.round(rowsV.reduce((s, x) => s + x.pagoConSolarEstimadoMxn, 0) * 100) / 100;
     const ahorroAnualV = Math.round((annualbefore - annualafterV) * 100) / 100;
     const pctAhorroV = annualbefore ? ahorroAnualV / annualbefore : 0;
@@ -342,6 +398,7 @@ export function construirResultado(input) {
 
   const r = {
     facturacionPeriodo, reciboDatos, arrastre, hayHistorial, historialDelRecibo: historialVieneDelRecibo, mesesPorPeriodo: mesesPeriodo,
+    calibracionProyeccion,
     consumoMensualKwh: consumoMensual,
     tarifaVariableKwh: esDomestica ? null : meta.energyRate,
     parteFijaMensual: esDomestica ? null : R(meta.monthlyFixed * (periodoDias / mesesPeriodo)),

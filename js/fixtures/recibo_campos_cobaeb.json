@@ -25,17 +25,72 @@
     "capacidad": 0
   },
   "historial": [
-    { "mes": "DIC", "anio": 24, "kwh": 13513 },
-    { "mes": "FEB", "anio": 25, "kwh": 10473 },
-    { "mes": "ABR", "anio": 25, "kwh": 12943 },
-    { "mes": "JUN", "anio": 25, "kwh": 11656 },
-    { "mes": "AGO", "anio": 25, "kwh": 8987 },
-    { "mes": "OCT", "anio": 25, "kwh": 13095 },
-    { "mes": "DIC", "anio": 25, "kwh": 12747 },
-    { "mes": "FEB", "anio": 26, "kwh": 10740 },
-    { "mes": "ABR", "anio": 26, "kwh": 11239 },
-    { "mes": "JUN", "anio": 26, "kwh": 11933 },
-    { "mes": "AGO", "anio": 26, "kwh": 8078 }
+    {
+      "mes": "DIC",
+      "anio": 24,
+      "kwh": 13513,
+      "monto": 61178
+    },
+    {
+      "mes": "FEB",
+      "anio": 25,
+      "kwh": 10473,
+      "monto": 47789
+    },
+    {
+      "mes": "ABR",
+      "anio": 25,
+      "kwh": 12943,
+      "monto": 58986
+    },
+    {
+      "mes": "JUN",
+      "anio": 25,
+      "kwh": 11656,
+      "monto": 53183
+    },
+    {
+      "mes": "AGO",
+      "anio": 25,
+      "kwh": 8987,
+      "monto": 42162
+    },
+    {
+      "mes": "OCT",
+      "anio": 25,
+      "kwh": 13095,
+      "monto": 60887
+    },
+    {
+      "mes": "DIC",
+      "anio": 25,
+      "kwh": 12747,
+      "monto": 58163
+    },
+    {
+      "mes": "FEB",
+      "anio": 26,
+      "kwh": 10740,
+      "monto": 46253
+    },
+    {
+      "mes": "ABR",
+      "anio": 26,
+      "kwh": 11239,
+      "monto": 48411
+    },
+    {
+      "mes": "JUN",
+      "anio": 26,
+      "kwh": 11933,
+      "monto": 51043
+    },
+    {
+      "mes": "AGO",
+      "anio": 26,
+      "kwh": 8078,
+      "monto": 34123
+    }
   ],
   "rate_kw_via_ocr": false,
   "subtotal_resumen": 44523.74,

@@ -112,6 +112,17 @@ function pagina01(doc, r, numero) {
     `al año. El promedio ${cad.adjetivo} sería ${M(r.annualafter / cad.periodosPorAnio)} en vez de ` +
     `${M(r.annualbefore / cad.periodosPorAnio)} (un pago ${cad.frase}, según la facturación de este recibo). Son ` +
     'promedios de un modelo, no pagos fijos.');
+  // Mismo aviso de transparencia que secciones.js cuando se calibro la tarifa de
+  // proyeccion contra bimestres ya pagados (ver resultado.js) -- 2026-12-17.
+  if (r.calibracionProyeccion && r.calibracionProyeccion.activa) {
+    const cp = r.calibracionProyeccion;
+    y = bodyX(doc, y, `⚠️ Este recibo facturó ${cp.periodoKwh.toLocaleString('en-US')} kWh, muy por debajo del promedio real de ` +
+      `${cp.kwhPromedioBimestral.toLocaleString('en-US', { maximumFractionDigits: 0 })} kWh ${cad.adjetivo} de este mismo servicio -- ` +
+      `con ese consumo tan bajo, la tarifa $/kWh que implica este recibo (${M(cp.tasaOriginal)}) sale anormalmente alta. ` +
+      `Para no sobreestimar "lo que pagaría sin paneles", el modelo ajustó la tarifa a ${M(cp.tasaCalibrada)}/kWh -- la que reproduce, ` +
+      `con los mismos cargos fijos y porcentajes de este recibo, el promedio real ya pagado en los últimos ` +
+      `${cp.periodosUsados} ${cad.adjetivo === 'bimestral' ? 'bimestres' : 'períodos'} (${M(cp.promedioHistoricoMonto)} ${cad.adjetivo}, impreso en el propio historial del recibo).`);
+  }
   y = spacer(y, 4);
   // Quitado por completo, pedido explicito del usuario 2026-11-18 (mismo cambio que
   // secciones.js, ver ese comentario): el aviso de vigencia/precios de materiales como
