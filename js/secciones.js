@@ -445,7 +445,13 @@ function siguienteTarjetaId() {
 // se llaman una sola vez por numero de seccion (ej. el titulo de bloqueCalculo()) --
 // mismo criterio que subtitulo()/subtituloChico() con su parametro `clave`, para que
 // el id no se desfase si el orden de llamadas cambia entre renders.
-function textoChico(textoDefecto, idOverride) {
+// `ajustarTexto`: transformacion opcional (texto) => texto aplicada al resultado final,
+// venga del override de este proyecto, de la plantilla de tarifa o del texto por
+// defecto -- ver corregirPalabraCadencia() abajo, el unico uso real hoy (bug 2026-12-17:
+// el titulo de "Como se calculo" de la seccion 10 se clono con "MENSUAL" congelado de un
+// machote GDMTO y Paseo Bravo, PDBT, lo generaba diciendo mensual aunque todo lo demas
+// de ese estudio ya presenta en bimestres).
+function textoChico(textoDefecto, idOverride, ajustarTexto) {
   const id = idOverride || siguienteTarjetaId();
   const tieneProyecto = Object.prototype.hasOwnProperty.call(_overridesActuales, id);
   // Bug real reportado por el usuario, 2026-11-24 (seguimiento del fix de PDBT
@@ -460,7 +466,8 @@ function textoChico(textoDefecto, idOverride) {
   // recien calculado. Se aplica aqui el mismo filtro, tambien al leer.
   const tienePlantillaTarifa = Object.prototype.hasOwnProperty.call(_plantillaTarifaActual, id)
     && !textoTieneCifraOConclusionSinToken(_plantillaTarifaActual[id]);
-  const base = tienePlantillaTarifa ? _plantillaTarifaActual[id] : textoDefecto;
+  let base = tienePlantillaTarifa ? _plantillaTarifaActual[id] : textoDefecto;
+  if (ajustarTexto) base = ajustarTexto(base);
   const wrap = el('span', 'texto-chico-editable');
   const span = document.createElement('span');
   span.className = 'texto-editable-chico' + (tieneProyecto ? ' texto-editable-chico-editado' : '');
@@ -468,7 +475,9 @@ function textoChico(textoDefecto, idOverride) {
   if (_bloqueadaActual) span.title = 'Esta estudio está congelada -- no se puede editar.';
   span.spellcheck = false;
   span.dataset.textoId = id;
-  span.textContent = tieneProyecto ? corregirErratas(_overridesActuales[id]) : base;
+  let textoResuelto = tieneProyecto ? corregirErratas(_overridesActuales[id]) : base;
+  if (ajustarTexto && tieneProyecto) textoResuelto = ajustarTexto(textoResuelto);
+  span.textContent = textoResuelto;
   span.addEventListener('paste', (ev) => {
     ev.preventDefault();
     const texto = (ev.clipboardData || window.clipboardData).getData('text/plain');
@@ -893,6 +902,35 @@ function toggleSeccionIndividual(r, numero, onToggle) {
 // (para que Isaac lo revise); el estado del checkbox es lo que decide si entra o no
 // a lo que se genera -- el PDF (propuesta.js) todavia no replica esta seccion, mismo
 // alcance ya documentado para la edicion de texto (ver ESTADO.md).
+// Corrige la palabra de cadencia (mensual/bimestral) dentro de un titulo/texto editable
+// cuando contradice la presentacion real de ESTE estudio (r.esBimestral) -- bug real
+// 2026-12-17: el titulo de "Cómo se calculó" de la sección 10 ("...GENERACIÓN PROMEDIO
+// MENSUAL...") se guardó como "plantilla final revisada" clonando el machote GDMTO (no
+// bimestral) y de ahí se copió, congelado, al propio textosEditados de CADA estudio al
+// aplicar esa plantilla -- en un estudio PDBT real (Paseo Bravo, RPU 221890519420,
+// esBimestral=true por tarifa) el título seguía diciendo "MENSUAL" aunque la tabla y el
+// párrafo de abajo, en la misma sección, ya presentan todo en bimestres. Mismo criterio
+// que parrafoCalculado()/el saneamiento de tarifaDoctrina.js: el texto se sigue editando
+// libremente, solo esta UNA palabra se corrige sola para que nunca contradiga la
+// cadencia real -- preserva mayúsculas/minúsculas de como estaba escrita, y nunca toca
+// ningún número ni cifra.
+function corregirPalabraCadencia(texto, esBimestral) {
+  if (!texto) return texto;
+  const conMismoEstilo = (match, destino) => {
+    if (match === match.toUpperCase()) return destino.toUpperCase();
+    if (match[0] === match[0].toUpperCase()) return destino[0].toUpperCase() + destino.slice(1).toLowerCase();
+    return destino.toLowerCase();
+  };
+  if (esBimestral) {
+    texto = texto.replace(/\bmensuales\b/gi, (m) => conMismoEstilo(m, 'bimestrales'));
+    texto = texto.replace(/\bmensual\b/gi, (m) => conMismoEstilo(m, 'bimestral'));
+  } else {
+    texto = texto.replace(/\bbimestrales\b/gi, (m) => conMismoEstilo(m, 'mensuales'));
+    texto = texto.replace(/\bbimestral\b/gi, (m) => conMismoEstilo(m, 'mensual'));
+  }
+  return texto;
+}
+
 function bloqueCalculo(numero, nodoOArray, r) {
   const bloque = bloqueDeSeccion(numero);
   const activo = _calculosActivosActual.includes(bloque);
@@ -902,7 +940,8 @@ function bloqueCalculo(numero, nodoOArray, r) {
   // en el barrido final de 2026-11-05 continuacion 9: este titulo se veia identico a
   // un subtitulo() normal (mismo nivel h3) pero nunca paso por el sistema de edicion.
   const h3Calculo = document.createElement('h3');
-  h3Calculo.append(textoChico('📐 Cómo se calculó', `s${numero}-calculo-titulo`));
+  h3Calculo.append(textoChico('📐 Cómo se calculó', `s${numero}-calculo-titulo`,
+    r ? (t) => corregirPalabraCadencia(t, r.esBimestral) : null));
   header.append(h3Calculo);
   const wrap = el('label', 'toggle-seccion toggle-calculo');
   const input = document.createElement('input');
