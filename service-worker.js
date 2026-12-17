@@ -32,8 +32,8 @@
 // Los datos (clientes, cotizaciones) NUNCA pasan por aqui: viven en localStorage.
 
 const CACHE_PREFIJO = "cfe-analizador-";
-const CACHE_NOMBRE = "cfe-analizador-v163";
-// HUELLA: e7bf70cf456e74ba712c73fd759d6a8e07098bf8 (la escribe scripts/sellar_version.mjs)
+const CACHE_NOMBRE = "cfe-analizador-v164";
+// HUELLA: 54f15e573b97053920cd8ecf52e1ed260c90a0da (la escribe scripts/sellar_version.mjs)
 
 const LIMITE_PAGINA_MS = 4000; // pagina principal: si la red no contesta en 4 s, copia guardada
 const REINTENTOS_INSTALACION = 3;

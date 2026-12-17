@@ -2379,7 +2379,19 @@ function textoVariacionPctAhorro(r) {
   for (const x of filas) { if (pct(x) < pct(min)) min = x; if (pct(x) > pct(max)) max = x; }
   const igual = PCT(pct(max)) === PCT(pct(min));
   const nombresFijos = listaConceptos(r.meta.noReducibles);
-  const refPiso = r.pisoMensual != null ? r.pisoMensual : r.pisoPeriodo;
+  // Bug real reportado por el usuario, 2026-12-17 (Paseo Bravo, PDBT bimestral de
+  // verdad, periodoDias=62): esta frase acompaña a la tabla BIMESTRAL (cada fila =
+  // 1 bimestre real) pero citaba r.pisoMensual -- el piso de UN SOLO "mes" simulado
+  // internamente (la mitad de un bimestre, diasMesEquivalente=periodoDias/2) -- dando
+  // "$235.91" en vez del piso bimestral real ($471.81). Mismo criterio ya establecido
+  // en s4 (ver "factorBimestral4"/pisoMostrado4, 2026-11-24): cuando la presentacion
+  // es bimestral, el piso que corresponde es r.pisoPeriodo (×2 solo si el RECIBO en si
+  // es mensual y la presentacion lo agrupa en bimestres forzados, ej. PDBT de 32
+  // dias) -- nunca el piso de un "mes" interno de la simulacion.
+  const periodoEsMensualForzadoABimestre = r.esBimestral && r.periodoDias && r.periodoDias < 45;
+  const refPiso = r.esBimestral
+    ? r.pisoPeriodo * (periodoEsMensualForzadoABimestre ? 2 : 1)
+    : (r.pisoMensual != null ? r.pisoMensual : r.pisoPeriodo);
   if (igual) {
     return `El % de ahorro es prácticamente el mismo en todos los ${unidad} (${PCT(pct(min))}). ${nombresFijos} se siguen cobrando ` +
       `completos sin importar cuánta energía solar se produzca (ver sección ${refSeccion(4, r)}).`;
